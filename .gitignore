@@ -1,0 +1,15 @@
+# Python
+__pycache__/
+*.py[cod]
+
+# Build output: build.py regenerates it from the sources
+*.zip
+
+# Editors
+.idea/
+.junie/
+.vscode/
+
+# OS
+Thumbs.db
+.DS_Store

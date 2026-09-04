@@ -1,0 +1,19 @@
+schema_version = "1.0.0"
+
+id = "sp_bake_kit"
+name = "SP Bake Kit"
+version = "1.5.0"
+tagline = "Bake Substance Painter mesh maps with a raytraced bevel"
+maintainer = "Custom"
+type = "add-on"
+
+website = "https://github.com/"
+
+tags = ["Material", "Render", "Pipeline"]
+
+blender_version_min = "4.2.0"
+
+license = ["SPDX:GPL-3.0-or-later"]
+
+[permissions]
+files = "Ecrit les maps bakees en PNG dans le dossier de sortie choisi"

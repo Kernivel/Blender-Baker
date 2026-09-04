@@ -1,0 +1,53 @@
+"""SP Bake Kit -- bake Substance Painter mesh maps with a raytraced bevel.
+
+Registration lives here; every bit of logic lives in the submodules.
+"""
+
+import bpy
+
+from .bake import PBK_OT_bake
+from .bevel import (
+    PBK_BevelGroup,
+    PBK_OT_bevel_group_add,
+    PBK_OT_bevel_group_assign,
+    PBK_OT_bevel_group_clear,
+    PBK_OT_bevel_group_remove,
+    PBK_OT_bevel_group_select,
+    PBK_OT_bevel_preview,
+    PBK_UL_bevel_groups,
+)
+from .plasticity import PBK_OT_plasticity_convert
+from .preview import PBK_OT_preview, PBK_OT_preview_off
+from .ui import PBK_Props, PBK_PT_panel
+from .viewport import PBK_OT_studio
+
+# PBK_BevelGroup first: PBK_Props declares a CollectionProperty on it
+classes = (
+    PBK_BevelGroup,
+    PBK_UL_bevel_groups,
+    PBK_Props,
+    PBK_OT_bake,
+    PBK_OT_bevel_group_add,
+    PBK_OT_bevel_group_remove,
+    PBK_OT_bevel_group_assign,
+    PBK_OT_bevel_group_clear,
+    PBK_OT_bevel_group_select,
+    PBK_OT_bevel_preview,
+    PBK_OT_plasticity_convert,
+    PBK_OT_preview,
+    PBK_OT_preview_off,
+    PBK_OT_studio,
+    PBK_PT_panel,
+)
+
+
+def register():
+    for cls in classes:
+        bpy.utils.register_class(cls)
+    bpy.types.Scene.pbk = bpy.props.PointerProperty(type=PBK_Props)
+
+
+def unregister():
+    del bpy.types.Scene.pbk
+    for cls in reversed(classes):
+        bpy.utils.unregister_class(cls)
