@@ -10,7 +10,7 @@ Testé sur Blender 5.1, compatible 4.2+.
 ## Installation
 
 1. *Edit → Preferences → Add-ons → ▾ → Install from Disk…*
-2. Choisir `sp_bake_kit-1.6.0.zip`.
+2. Choisir `sp_bake_kit-1.7.0.zip`.
 
 L'extension s'active toute seule. Pour mettre à jour, réinstaller le zip par
 dessus.
@@ -42,7 +42,7 @@ restaurés, y compris si le bake échoue en cours de route.
 
 ## Le panneau
 
-Cinq onglets, sur le modèle de `plasticity-retop` : une rangée d'icônes, et
+Six onglets, sur le modèle de `plasticity-retop` : une rangée d'icônes, et
 des sections repliables à l'intérieur. Un bandeau permanent en haut rappelle
 combien d'objets high poly et quel low poly seront utilisés — c'est la première
 chose à vérifier quand un bake ne fait pas ce qu'on croit.
@@ -51,6 +51,7 @@ chose à vérifier quand un bake ne fait pas ce qu'on croit.
 |---|---|
 | **Bevel** | conversion Plasticity, rayon par défaut, groupes, visualisation |
 | **Groups** | groupes de bake : quels high vont avec quels low |
+| **Parts** | parties du modèle : un matériau et un texture set par partie |
 | **Bake** | low poly, maps à produire, projection, qualité, format |
 | **Aperçu** | affichage des maps bakées, éclairage studio HDRI |
 | **Sortie** | dossier, préfixe, et la liste des fichiers déjà produits |
@@ -168,6 +169,29 @@ Si aucun low n'est reconnu, l'objet actif devient le low. **Add as high** et
 **Add as low** ajoutent la sélection au groupe actif. La loupe retrouve le
 groupe de l'objet actif.
 
+## Parties
+
+Onglet **Parts**. Une partie regroupe plusieurs low sous un seul matériau, donc
+un seul texture set dans Painter. Les objets restent séparés et gardent leurs
+modifiers.
+
+**Fill from collections** crée une partie par collection principale, à partir
+des collections des high, sinon de celles des low. Les low déjà assignés ne
+changent pas.
+
+Pour assigner à la main, sélectionne les meshes puis clique sur **Assign** dans
+la partie voulue. Le clic droit dans la vue propose aussi **Assign to Part**. Si
+tu sélectionnes un high, ce sont les low de son groupe qui sont assignés.
+
+- **N low** sélectionne les low visibles de la partie.
+- **UVs** les ouvre ensemble en Edit Mode, toutes les faces sélectionnées. Lance
+  ensuite ton dépliage habituel.
+- **Remove selection** retire la sélection de sa partie et lui rend son ancien
+  matériau.
+
+Le nom de la partie est aussi celui du matériau. Si un matériau de ce nom existe
+déjà, il est réutilisé.
+
 ## Visualiser les chanfreins
 
 Onglet **Bevel → Preview → Show chamfers**. L'addon assigne un matériau gris
@@ -212,19 +236,21 @@ Sources possibles pour l'**ID map** :
 
 1. Import Plasticity → high poly dans une collection dédiée.
 2. Onglet **Bevel → Source Plasticity → Convertir en high poly**. Une fois.
-3. Low poly retopo, dépliage UV (îlots non superposés).
+3. Low poly retopo.
 4. Onglet **Groups** : **Fill groups**, puis choisir pour les high restants.
-5. Onglet **Bevel** : régler le rayon par défaut,
+5. Onglet **Parts** : créer les parties, puis **UVs** pour déplier chacune (îlots
+   non superposés).
+6. Onglet **Bevel** : régler le rayon par défaut,
    **Voir les chanfreins** pour le valider à l'œil, créer des groupes si
    certaines pièces demandent autre chose.
-6. Onglet **Bake** : renseigner le low poly, cocher les maps.
+7. Onglet **Bake** : renseigner le low poly, cocher les maps.
    **Extrusion** = gonflage du low poly avant le lancer de rayons. À monter si
    des zones du high poly sont manquées, à baisser si des surfaces éloignées se
    projettent par erreur. Un objet **Cage** explicite prime sur l'extrusion.
-7. Onglet **Sortie** : dossier et préfixe.
-8. **Bake mesh maps**.
-9. Onglet **Aperçu** pour juger le résultat avant d'exporter.
-10. Dans Painter : *Texture Set Settings → Mesh maps*, charger chaque fichier.
+8. Onglet **Sortie** : dossier et préfixe.
+9. **Bake mesh maps**.
+10. Onglet **Aperçu** pour juger le résultat avant d'exporter.
+11. Dans Painter : *Texture Set Settings → Mesh maps*, charger chaque fichier.
 
 ## Aperçu des maps bakées
 
@@ -299,7 +325,9 @@ aucune lampe n'est ajouté au fichier**.
   réorganiser le layout pendant qu'un aperçu est actif fait perdre le fil au
   bouton de retour.
 - Un objet n'appartient qu'à un seul groupe de bake.
-- Le bake traite un seul low à la fois, même si le groupe en a plusieurs.
+- Un low n'appartient qu'à une seule partie.
+- Le bake traite un seul low à la fois, même si le groupe ou la
+  partie en a plusieurs.
 - Pas de support UDIM ni de bake multi-texture-set.
 
 ## Arborescence
@@ -315,6 +343,7 @@ blender_substance_bake/
 │   ├── images.py                pixels, post-traitement, fichiers
 │   ├── plasticity.py            soudure des patchs, detection des aretes vives
 │   ├── groups.py                groupes de bake, correspondance high / low
+│   ├── parts.py                 parties : matériau partagé, dépliage commun
 │   ├── bevel.py                 groupes de bevel, visualisation live
 │   ├── bake.py                  l'opérateur de bake
 │   ├── preview.py               aperçu des maps bakées
@@ -323,7 +352,7 @@ blender_substance_bake/
 ├── .github/workflows/           création des releases
 ├── tests/                       tests headless
 ├── build.py                     regénère le zip
-└── sp_bake_kit-1.6.0.zip
+└── sp_bake_kit-1.7.0.zip
 ```
 
 Après modification des sources : `python build.py` reconstruit le zip en lisant
@@ -342,8 +371,12 @@ différents, l'action échoue et rien n'est publié.
 
 `blender --background --factory-startup --python tests/test_bake_groups.py`
 
+`blender --background --factory-startup --python tests/test_parts.py`
+
 ## Changelog
 
+- **1.7.0** — parties : plusieurs low sous un matériau partagé, remplissage par
+  collections, assignation au clic droit, dépliage de toute la partie.
 - **1.6.0** — groupes de bake : remplissage par lien Retopo Tool ou par nom,
   bake bloqué tant qu'un high n'a pas de low, bake limité au groupe du low.
 - **1.5.0** — interface en anglais ; rayon de bevel avec sélecteur d'unité

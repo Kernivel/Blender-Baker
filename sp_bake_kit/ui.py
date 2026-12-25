@@ -47,6 +47,7 @@ from .groups import (
 )
 from .images import map_path
 from .objects import resolve_targets
+from .parts import PBK_Part, free_lows, part_lows
 from .preview import preview_prefix, refresh_preview
 from .viewport import gpu_available, hdri_items, is_studio_active, refresh_studio
 
@@ -96,6 +97,8 @@ class PBK_Props(PropertyGroup):
              "MOD_BEVEL", 0),
             ("GROUPS", "Groups", "Which high polys go with which low polys",
              "OUTLINER_OB_GROUP_INSTANCE", 4),
+            ("PARTS", "Parts", "Low polys sharing one material and texture set",
+             "MATERIAL", 5),
             ("BAKE", "Bake", "Low poly, maps to produce and projection",
              "RENDER_STILL", 1),
             ("VIEW", "Preview", "Look at the baked maps and light the scene",
@@ -138,6 +141,10 @@ class PBK_Props(PropertyGroup):
     bake_groups: CollectionProperty(type=PBK_BakeGroup)
     bake_group_index: IntProperty(name="Active group", default=0)
     bake_group_next: IntProperty(default=0)
+
+    # --- parts ---
+    parts: CollectionProperty(type=PBK_Part)
+    part_next: IntProperty(default=0)
 
     # --- raytraced chamfer ---
     bevel_size: FloatProperty(
@@ -431,6 +438,33 @@ def _draw_tab_groups(layout, context, p):
             _draw_pending(body, p, waiting)
 
 
+# --- Parts tab -------------------------------------------------------------
+
+def _draw_tab_parts(layout, context, p):
+    layout.operator("pbk.parts_fill", icon="AUTO")
+    for part in p.parts:
+        col = layout.box().column(align=True)
+        row = col.row(align=True)
+        swatch = row.row(align=True)
+        swatch.scale_x = 0.3
+        swatch.prop(part, "color", text="")
+        row.prop(part, "name", text="")
+        row.operator("pbk.part_remove", text="", icon="X").uid = part.uid
+        row = col.row(align=True)
+        row.operator("pbk.part_assign", text="Assign", icon="ADD").uid = part.uid
+        row.operator("pbk.part_select", icon="RESTRICT_SELECT_OFF",
+                     text="{} low".format(len(part_lows(context.scene, part.uid)))
+                     ).uid = part.uid
+        row.operator("pbk.part_unwrap", text="UVs", icon="UV").uid = part.uid
+    row = layout.row(align=True)
+    row.operator("pbk.part_add", text="New part...", icon="ADD")
+    row.operator("pbk.part_clear", icon="REMOVE")
+    left = len(free_lows(context.scene, p))
+    if left:
+        layout.operator("pbk.parts_free", icon="ERROR",
+                        text="{} low without part".format(left))
+
+
 # --- Bake tab --------------------------------------------------------------
 
 def _draw_tab_bake(layout, context, p):
@@ -587,6 +621,8 @@ class PBK_PT_panel(Panel):
             _draw_tab_bevel(layout, context, p)
         elif tab == "GROUPS":
             _draw_tab_groups(layout, context, p)
+        elif tab == "PARTS":
+            _draw_tab_parts(layout, context, p)
         elif tab == "BAKE":
             _draw_tab_bake(layout, context, p)
         elif tab == "VIEW":

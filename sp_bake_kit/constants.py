@@ -42,12 +42,15 @@ SUGGEST_KEY = "pbk_bake_suggest"
 SUGGEST_SHARE_KEY = "pbk_bake_suggest_share"
 BAKE_KEYS = (BAKE_GROUP_KEY, BAKE_ROLE_KEY, SUGGEST_KEY, SUGGEST_SHARE_KEY)
 
+PART_KEY = "pbk_part"
+PART_MAT_KEY = "pbk_part_material"
+
 # Written by the bridge and Retopo Tool
 PLASTICITY_ID_KEY = "plasticity_id"
 PLASTICITY_FILE_KEY = "plasticity_filename"
 RETOP_SOURCE_KEY = "retop_source_key"
 
-VERSION = (1, 6, 0)
+VERSION = (1, 7, 0)
 
 
 def to_metres(size, unit):
