@@ -320,6 +320,7 @@ blender_substance_bake/
 │   ├── preview.py               aperçu des maps bakées
 │   ├── viewport.py              éclairage studio HDRI
 │   └── ui.py                    propriétés et panneau à onglets
+├── .github/workflows/           création des releases
 ├── tests/                       tests headless
 ├── build.py                     regénère le zip
 └── sp_bake_kit-1.6.0.zip
@@ -327,6 +328,15 @@ blender_substance_bake/
 
 Après modification des sources : `python build.py` reconstruit le zip en lisant
 le numéro de version dans le manifeste.
+
+## Publier une release
+
+1. Change la version dans `blender_manifest.toml` et `constants.py`.
+2. Mets à jour le changelog et pousse sur `main`.
+3. Pousse le tag : `git tag v1.6.0`, puis `git push origin v1.6.0`.
+
+GitHub construit le zip et crée la release. Si le tag et les versions sont
+différents, l'action échoue et rien n'est publié.
 
 ## Tests
 
