@@ -25,17 +25,33 @@ from .bevel import (
     refresh_bevel_preview,
 )
 from .constants import (
+    BAKE_GROUP_KEY,
+    BAKE_ROLE_KEY,
     CONVERTED_KEY,
     MAP_DEFS,
     ORIG_MATS_KEY,
     SHARP_ATTR,
+    SUGGEST_KEY,
+    SUGGEST_SHARE_KEY,
     UNIT_ITEMS,
     VERSION,
+)
+from .groups import (
+    MISSING,
+    PBK_BakeGroup,
+    active_group,
+    bake_targets,
+    find_group,
+    group_objects,
+    pending_highs,
 )
 from .images import map_path
 from .objects import resolve_targets
 from .preview import preview_prefix, refresh_preview
 from .viewport import gpu_available, hdri_items, is_studio_active, refresh_studio
+
+
+MAX_PENDING_ROWS = 20
 
 
 def _section(layout, p, prop_name, label, icon="NONE"):
@@ -78,6 +94,8 @@ class PBK_Props(PropertyGroup):
         items=[
             ("BEVEL", "Bevel", "Raytraced chamfer on the high poly and its groups",
              "MOD_BEVEL", 0),
+            ("GROUPS", "Groups", "Which high polys go with which low polys",
+             "OUTLINER_OB_GROUP_INSTANCE", 4),
             ("BAKE", "Bake", "Low poly, maps to produce and projection",
              "RENDER_STILL", 1),
             ("VIEW", "Preview", "Look at the baked maps and light the scene",
@@ -92,6 +110,9 @@ class PBK_Props(PropertyGroup):
     show_bevel_default: BoolProperty(name="Default bevel", default=True)
     show_bevel_groups: BoolProperty(name="Groups", default=True)
     show_bevel_preview: BoolProperty(name="Preview", default=True)
+    show_groups_source: BoolProperty(name="Collections", default=True)
+    show_groups_list: BoolProperty(name="Bake groups", default=True)
+    show_groups_pending: BoolProperty(name="High without low", default=True)
     show_bake_target: BoolProperty(name="Low poly", default=True)
     show_bake_maps: BoolProperty(name="Maps", default=True)
     show_bake_projection: BoolProperty(name="Projection", default=False)
@@ -108,6 +129,15 @@ class PBK_Props(PropertyGroup):
     high_collection: PointerProperty(
         name="High poly", type=bpy.types.Collection,
         description="High poly collection; empty means the selected objects")
+
+    low_collection: PointerProperty(
+        name="Low poly", type=bpy.types.Collection,
+        description="Collection with the low polys; may stay empty")
+
+    # --- bake groups ---
+    bake_groups: CollectionProperty(type=PBK_BakeGroup)
+    bake_group_index: IntProperty(name="Active group", default=0)
+    bake_group_next: IntProperty(default=0)
 
     # --- raytraced chamfer ---
     bevel_size: FloatProperty(
@@ -331,6 +361,76 @@ def _draw_tab_bevel(layout, context, p):
         body.label(text="EEVEE ignores the Bevel node", icon="INFO")
 
 
+# --- Groups tab ------------------------------------------------------------
+
+def _draw_pending(body, p, waiting):
+    body.label(text="Bake is blocked until each has a low", icon="INFO")
+    for ob in waiting[:MAX_PENDING_ROWS]:
+        box = body.box().column(align=True)
+        box.operator("pbk.bake_pending_select", text=ob.name,
+                     icon="RESTRICT_SELECT_OFF").object_name = ob.name
+        missing = ob.get(BAKE_ROLE_KEY) == MISSING
+        if missing:
+            box.label(text="Model its low, then Fill groups", icon="ERROR")
+        else:
+            box.label(text="Does another low cover it?", icon="QUESTION")
+        index = find_group(p, ob[SUGGEST_KEY])
+        if index >= 0:
+            box.operator("pbk.bake_pending_accept", icon="CHECKMARK",
+                         text="Yes: {} ({:.0%})".format(
+                             p.bake_groups[index].name,
+                             ob[SUGGEST_SHARE_KEY])).object_name = ob.name
+        row = box.row(align=True)
+        row.operator("pbk.bake_pending_choose", text="Yes: other...",
+                     icon="VIEWZOOM").object_name = ob.name
+        row.operator("pbk.bake_pending_missing", text="No: not modelled",
+                     icon="X", depress=missing).object_name = ob.name
+    if len(waiting) > MAX_PENDING_ROWS:
+        body.label(text="{} more".format(len(waiting) - MAX_PENDING_ROWS))
+
+
+def _draw_tab_groups(layout, context, p):
+    body = _section(layout, p, "show_groups_source", "Collections",
+                    icon="OUTLINER_COLLECTION")
+    if body:
+        col = body.column(align=True)
+        col.prop(p, "high_collection", text="High")
+        col.prop(p, "low_collection", text="Low")
+        body.operator("pbk.bake_groups_fill", icon="AUTO")
+
+    body = _section(layout, p, "show_groups_list", "Bake groups", icon="GROUP")
+    if body:
+        row = body.row()
+        row.template_list("PBK_UL_bake_groups", "", p, "bake_groups",
+                          p, "bake_group_index", rows=6)
+        side = row.column(align=True)
+        side.operator("pbk.bake_group_add", text="", icon="ADD")
+        side.operator("pbk.bake_group_remove", text="", icon="REMOVE")
+        side.operator("pbk.bake_group_find", text="", icon="VIEWZOOM")
+
+        group = active_group(p)
+        if group is not None:
+            row = body.row(align=True)
+            row.operator("pbk.bake_group_assign", text="Add as high").role = "HIGH"
+            row.operator("pbk.bake_group_assign", text="Add as low").role = "LOW"
+            row = body.row(align=True)
+            row.operator("pbk.bake_group_select", icon="RESTRICT_SELECT_OFF")
+            row.operator("pbk.bake_group_clear", icon="REMOVE")
+            col = body.column(align=True)
+            highs, lows = group_objects(context.scene, group.uid)
+            for ob in highs:
+                col.label(text="High: {}".format(ob.name), icon="MESH_ICOSPHERE")
+            for ob in lows:
+                col.label(text="Low: {}".format(ob.name), icon="MESH_CUBE")
+
+    waiting = pending_highs(context.scene)
+    if waiting:
+        body = _section(layout, p, "show_groups_pending",
+                        "{} high without low".format(len(waiting)), icon="ERROR")
+        if body:
+            _draw_pending(body, p, waiting)
+
+
 # --- Bake tab --------------------------------------------------------------
 
 def _draw_tab_bake(layout, context, p):
@@ -463,12 +563,15 @@ class PBK_PT_panel(Panel):
 
         # Always on: without it there is no telling what the Bake button will
         # work on, and that is the first thing to go wrong.
-        low, highs, _ = resolve_targets(context, p)
+        low, highs, _ = bake_targets(context, p)
         info = layout.box().column(align=True)
         info.label(text="High: {} object(s)".format(len(highs)),
                    icon="MESH_DATA" if highs else "ERROR")
         info.label(text="Low: {}".format(low.name if low else "none"),
                    icon="MESH_DATA" if low else "ERROR")
+        index = find_group(p, low.get(BAKE_GROUP_KEY)) if low else -1
+        if index >= 0 and low.get(BAKE_ROLE_KEY) == "LOW":
+            info.label(text="Group: {}".format(p.bake_groups[index].name), icon="GROUP")
         buckets = bevel_buckets(highs, p) if highs else {}
         if len(buckets) > 1:
             info.label(text="{} bevel settings".format(len(buckets)), icon="MOD_BEVEL")
@@ -482,6 +585,8 @@ class PBK_PT_panel(Panel):
         tab = p.ui_tab
         if tab == "BEVEL":
             _draw_tab_bevel(layout, context, p)
+        elif tab == "GROUPS":
+            _draw_tab_groups(layout, context, p)
         elif tab == "BAKE":
             _draw_tab_bake(layout, context, p)
         elif tab == "VIEW":

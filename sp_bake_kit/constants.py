@@ -36,7 +36,18 @@ TOOK_STUDIO_KEY = "pbk_took_studio"
 SHARP_ATTR = "pbk_sharp"
 CONVERTED_KEY = "pbk_converted"
 
-VERSION = (1, 5, 0)
+BAKE_GROUP_KEY = "pbk_bake_group"
+BAKE_ROLE_KEY = "pbk_bake_role"
+SUGGEST_KEY = "pbk_bake_suggest"
+SUGGEST_SHARE_KEY = "pbk_bake_suggest_share"
+BAKE_KEYS = (BAKE_GROUP_KEY, BAKE_ROLE_KEY, SUGGEST_KEY, SUGGEST_SHARE_KEY)
+
+# Written by the bridge and Retopo Tool
+PLASTICITY_ID_KEY = "plasticity_id"
+PLASTICITY_FILE_KEY = "plasticity_filename"
+RETOP_SOURCE_KEY = "retop_source_key"
+
+VERSION = (1, 6, 0)
 
 
 def to_metres(size, unit):

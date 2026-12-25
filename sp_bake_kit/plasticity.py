@@ -29,6 +29,7 @@ import bpy
 from bpy.types import Operator
 
 from .constants import CONVERTED_KEY, SHARP_ATTR
+from .groups import clear_membership
 from .objects import find_layer_collection
 
 # Absolute ceiling on the weld, before the shortest-edge cap. The copies we are
@@ -189,6 +190,8 @@ class PBK_OT_plasticity_convert(Operator):
                 copy.data = ob.data.copy()
                 copy.name = "{}_high".format(ob.name)
                 dst_coll.objects.link(copy)
+                # The copy takes over the group
+                clear_membership(ob)
                 counts = convert_mesh(copy.data, p.plasticity_sharp_angle,
                                       p.plasticity_keep_normals)
                 merged += counts[0]

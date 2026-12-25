@@ -9,6 +9,7 @@ from mathutils import Vector
 
 from .bevel import bevel_buckets
 from .constants import MAP_DEFS, TMP_PREFIX
+from .groups import bake_targets, check_highs
 from .images import (
     curvature_from_normal,
     get_pixels,
@@ -19,7 +20,6 @@ from .images import (
 )
 from .objects import (
     plasticity_face_ids,
-    resolve_targets,
     restore_object_materials,
     write_corner_colors,
 )
@@ -44,7 +44,7 @@ class PBK_OT_bake(Operator):
         p = context.scene.pbk
         scene = context.scene
 
-        low, highs, err = resolve_targets(context, p)
+        low, highs, err = bake_targets(context, p)
         if err:
             self.report({"ERROR"}, err)
             return {"CANCELLED"}
@@ -53,6 +53,13 @@ class PBK_OT_bake(Operator):
             return {"CANCELLED"}
         if not highs:
             self.report({"ERROR"}, "No high poly (collection or selection)")
+            return {"CANCELLED"}
+
+        left = check_highs(context, p)
+        if left:
+            p.ui_tab = "GROUPS"
+            p.show_groups_pending = True
+            self.report({"ERROR"}, "{} high without low, see Groups tab".format(len(left)))
             return {"CANCELLED"}
 
         enabled = [m for m in MAP_DEFS if getattr(p, "map_" + m[0])]

@@ -16,14 +16,16 @@ from .bevel import (
     PBK_OT_bevel_preview,
     PBK_UL_bevel_groups,
 )
+from .groups import CLASSES as GROUP_CLASSES, PBK_BakeGroup
 from .plasticity import PBK_OT_plasticity_convert
 from .preview import PBK_OT_preview, PBK_OT_preview_off
 from .ui import PBK_Props, PBK_PT_panel
 from .viewport import PBK_OT_studio
 
-# PBK_BevelGroup first: PBK_Props declares a CollectionProperty on it
+# Both group types before PBK_Props
 classes = (
     PBK_BevelGroup,
+    PBK_BakeGroup,
     PBK_UL_bevel_groups,
     PBK_Props,
     PBK_OT_bake,
@@ -37,6 +39,7 @@ classes = (
     PBK_OT_preview,
     PBK_OT_preview_off,
     PBK_OT_studio,
+    *GROUP_CLASSES,
     PBK_PT_panel,
 )
 

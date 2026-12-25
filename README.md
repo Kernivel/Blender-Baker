@@ -10,7 +10,7 @@ Testé sur Blender 5.1, compatible 4.2+.
 ## Installation
 
 1. *Edit → Preferences → Add-ons → ▾ → Install from Disk…*
-2. Choisir `sp_bake_kit-1.5.0.zip`.
+2. Choisir `sp_bake_kit-1.6.0.zip`.
 
 L'extension s'active toute seule. Pour mettre à jour, réinstaller le zip par
 dessus.
@@ -42,7 +42,7 @@ restaurés, y compris si le bake échoue en cours de route.
 
 ## Le panneau
 
-Quatre onglets, sur le modèle de `plasticity-retop` : une rangée d'icônes, et
+Cinq onglets, sur le modèle de `plasticity-retop` : une rangée d'icônes, et
 des sections repliables à l'intérieur. Un bandeau permanent en haut rappelle
 combien d'objets high poly et quel low poly seront utilisés — c'est la première
 chose à vérifier quand un bake ne fait pas ce qu'on croit.
@@ -50,6 +50,7 @@ chose à vérifier quand un bake ne fait pas ce qu'on croit.
 | Onglet | Contenu |
 |---|---|
 | **Bevel** | conversion Plasticity, rayon par défaut, groupes, visualisation |
+| **Groups** | groupes de bake : quels high vont avec quels low |
 | **Bake** | low poly, maps à produire, projection, qualité, format |
 | **Aperçu** | affichage des maps bakées, éclairage studio HDRI |
 | **Sortie** | dossier, préfixe, et la liste des fichiers déjà produits |
@@ -135,6 +136,38 @@ Au bake comme à la visualisation, l'addon ne crée **qu'un matériau par valeur
 de rayon** — trois cents objets répartis en deux groupes ne font que deux
 matériaux.
 
+## Groupes de bake
+
+Onglet **Groups**. Un groupe contient un ou plusieurs high et un ou plusieurs
+low. Si le low actif est dans un groupe, le bake utilise seulement les high de
+ce groupe.
+
+**Fill groups** crée un groupe par low et cherche ses high dans cet ordre :
+
+1. Le lien enregistré par Retopo Tool, si le low en a un.
+2. Le nom : `<Nom>_low` prend `<Nom>_high`, `<Nom>_high_top` et `<Nom>`. Les
+   suffixes `_lo`, `_lp`, `_hi`, `_hp` et `_Retop` marchent aussi.
+
+Si tes meshes n'ont ni lien ni suffixe, renseigne les collections **High** et
+**Low**. Si **High** est renseigné, seuls ses objets comptent comme high.
+
+Un high sans low bloque le bake. Il apparaît dans la section **high without
+low**, qui demande si un autre low le couvre :
+
+- **Yes: <groupe>** : le low proposé le couvre. C'est le low le plus proche. Le
+  pourcentage est la part du high qui est la plus proche de ce groupe.
+- **Yes: other...** : un autre low le couvre, à choisir dans la liste.
+- **No: not modelled** : son low a été oublié. Modélise-le, puis relance
+  **Fill groups**.
+
+Si un high ne doit pas être baké, sors-le de la collection **High**. Relancer
+**Fill groups** ne change pas les groupes existants.
+
+Pour faire un groupe à la main, sélectionne les meshes puis clique sur **+**.
+Si aucun low n'est reconnu, l'objet actif devient le low. **Add as high** et
+**Add as low** ajoutent la sélection au groupe actif. La loupe retrouve le
+groupe de l'objet actif.
+
 ## Visualiser les chanfreins
 
 Onglet **Bevel → Preview → Show chamfers**. L'addon assigne un matériau gris
@@ -180,17 +213,18 @@ Sources possibles pour l'**ID map** :
 1. Import Plasticity → high poly dans une collection dédiée.
 2. Onglet **Bevel → Source Plasticity → Convertir en high poly**. Une fois.
 3. Low poly retopo, dépliage UV (îlots non superposés).
-4. Onglet **Bevel** : régler le rayon par défaut,
+4. Onglet **Groups** : **Fill groups**, puis choisir pour les high restants.
+5. Onglet **Bevel** : régler le rayon par défaut,
    **Voir les chanfreins** pour le valider à l'œil, créer des groupes si
    certaines pièces demandent autre chose.
-5. Onglet **Bake** : renseigner le low poly, cocher les maps.
+6. Onglet **Bake** : renseigner le low poly, cocher les maps.
    **Extrusion** = gonflage du low poly avant le lancer de rayons. À monter si
    des zones du high poly sont manquées, à baisser si des surfaces éloignées se
    projettent par erreur. Un objet **Cage** explicite prime sur l'extrusion.
-6. Onglet **Sortie** : dossier et préfixe.
-7. **Bake mesh maps**.
-8. Onglet **Aperçu** pour juger le résultat avant d'exporter.
-9. Dans Painter : *Texture Set Settings → Mesh maps*, charger chaque fichier.
+7. Onglet **Sortie** : dossier et préfixe.
+8. **Bake mesh maps**.
+9. Onglet **Aperçu** pour juger le résultat avant d'exporter.
+10. Dans Painter : *Texture Set Settings → Mesh maps*, charger chaque fichier.
 
 ## Aperçu des maps bakées
 
@@ -264,6 +298,8 @@ aucune lampe n'est ajouté au fichier**.
 - La sauvegarde de l'affichage est indexée par position de zone dans l'écran :
   réorganiser le layout pendant qu'un aperçu est actif fait perdre le fil au
   bouton de retour.
+- Un objet n'appartient qu'à un seul groupe de bake.
+- Le bake traite un seul low à la fois, même si le groupe en a plusieurs.
 - Pas de support UDIM ni de bake multi-texture-set.
 
 ## Arborescence
@@ -278,20 +314,28 @@ blender_substance_bake/
 │   ├── objects.py               groupes Plasticity, slots matériaux
 │   ├── images.py                pixels, post-traitement, fichiers
 │   ├── plasticity.py            soudure des patchs, detection des aretes vives
+│   ├── groups.py                groupes de bake, correspondance high / low
 │   ├── bevel.py                 groupes de bevel, visualisation live
 │   ├── bake.py                  l'opérateur de bake
 │   ├── preview.py               aperçu des maps bakées
 │   ├── viewport.py              éclairage studio HDRI
 │   └── ui.py                    propriétés et panneau à onglets
+├── tests/                       tests headless
 ├── build.py                     regénère le zip
-└── sp_bake_kit-1.5.0.zip
+└── sp_bake_kit-1.6.0.zip
 ```
 
 Après modification des sources : `python build.py` reconstruit le zip en lisant
 le numéro de version dans le manifeste.
 
+## Tests
+
+`blender --background --factory-startup --python tests/test_bake_groups.py`
+
 ## Changelog
 
+- **1.6.0** — groupes de bake : remplissage par lien Retopo Tool ou par nom,
+  bake bloqué tant qu'un high n'a pas de low, bake limité au groupe du low.
 - **1.5.0** — interface en anglais ; rayon de bevel avec sélecteur d'unité
   (µm/mm/cm/m) ; hiérarchie des collections Plasticity conservée à la
   conversion (Inbox/Outbox aplaties) ; source masquée par l'icône œil ;
