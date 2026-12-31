@@ -45,6 +45,7 @@ from .groups import (
     known_highs,
     pending_highs,
 )
+from .icons import logo_icon
 from .images import map_path
 from .jobs import part_prefix, preview_sets
 from .parts import PBK_Part, free_lows, part_lows, scene_lows
@@ -86,20 +87,27 @@ def _draw_hdri(layout, p):
     row.prop(p, "studio_intensity", text="Power")
 
 
+_tabs = []
+
+
+def _tab_items(self, context):
+    # Blender needs the list kept alive
+    _tabs[:] = [
+        ("INPUT", "Input", "Low polys, high polys, groups and materials", "IMPORT", 0),
+        ("BEVEL", "Bevel", "Rounded edges added by the bake", "MOD_BEVEL", 1),
+        ("MAPS", "Maps", "Maps to produce, their size and folder", logo_icon(), 2),
+    ]
+    return _tabs
+
+
 # --- Properties ------------------------------------------------------------
 
 class PBK_Props(PropertyGroup):
     # --- tabs and sections (layout only) ---
     tab: EnumProperty(
         name="Tab",
-        items=[
-            ("INPUT", "Input", "Low polys, high polys, groups and materials",
-             "IMPORT", 0),
-            ("BEVEL", "Bevel", "Rounded edges added by the bake", "MOD_BEVEL", 1),
-            ("MAPS", "Maps", "Maps to produce, their size and folder",
-             "RENDER_STILL", 2),
-        ],
-        default="INPUT")
+        items=_tab_items,
+        default=0)
 
     show_input_meshes: BoolProperty(name="Meshes", default=True)
     show_input_plasticity: BoolProperty(name="Plasticity", default=False)
@@ -578,6 +586,9 @@ class PBK_PT_panel(Panel):
     bl_region_type = "UI"
     bl_category = "SP Bake"
 
+    def draw_header(self, context):
+        self.layout.label(text="", icon_value=logo_icon())
+
     def draw(self, context):
         layout = self.layout
         p = context.scene.pbk
@@ -602,7 +613,7 @@ class PBK_PT_panel(Panel):
         layout.separator()
         row = layout.row()
         row.scale_y = 1.5
-        row.operator("pbk.bake", icon="RENDER_STILL")
+        row.operator("pbk.bake", icon_value=logo_icon())
 
     def _draw_summary(self, layout, context, p):
         """What the Bake button will use."""
