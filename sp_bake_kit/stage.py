@@ -1,6 +1,6 @@
-"""Temporary copies: one joined low, highs spread apart.
+"""Temporary joined meshes, with the groups spread apart.
 
-Spreading the groups stops a high from reaching another group's low.
+Spreading stops a high from reaching another group's low.
 """
 
 import math
@@ -8,10 +8,7 @@ import math
 import bpy
 import numpy as np
 
-from .constants import BAKE_KEYS, OFFSET_KEY, PART_KEY, TMP_PREFIX
-
-# Free space around each group
-GAP = 1.05
+from .constants import PLACE_ATTR, SHARP_ATTR, TMP_PREFIX
 
 
 class StageError(ValueError):
@@ -24,9 +21,6 @@ def _copy_object(scene, ob):
     """Visible copy, in place, without its parent."""
     copy = ob.copy()
     copy.name = TMP_PREFIX + ob.name
-    for key in BAKE_KEYS + (PART_KEY,):
-        if key in copy:
-            del copy[key]
     copy.parent = None
     copy.constraints.clear()
     copy.animation_data_clear()
@@ -40,14 +34,7 @@ def _copy_object(scene, ob):
     return copy
 
 
-def _remove_object(ob, meshes=()):
-    bpy.data.objects.remove(ob)
-    for mesh in meshes:
-        if mesh.users == 0:
-            bpy.data.meshes.remove(mesh)
-
-
-# --- lows ------------------------------------------------------------------
+# --- mesh arrays -----------------------------------------------------------
 
 def _read(items, name, count, kind):
     values = np.empty(count, dtype=kind)
@@ -55,11 +42,10 @@ def _read(items, name, count, kind):
     return values
 
 
-class LowData:
-    """World space arrays of one evaluated low."""
+class MeshData:
+    """World space arrays of one evaluated mesh."""
 
-    def __init__(self, ob, matrix, mesh):
-        self.name = ob.name
+    def __init__(self, ob, matrix, mesh, color=None, cut=False):
         loops, faces = len(mesh.loops), len(mesh.polygons)
         corners = _read(mesh.loops, "vertex_index", loops, np.int32)
         starts = _read(mesh.polygons, "loop_start", faces, np.int32)
@@ -81,25 +67,69 @@ class LowData:
         self.normals = normals / np.maximum(lengths, 1e-12)
         self.points, self.starts = points, starts
         self.corners = corners.reshape(-1).astype(np.int32)
+        self.slots = _read(mesh.polygons, "material_index", faces, np.int32)
+        self.sharp = None
+        if SHARP_ATTR in mesh.attributes:
+            values = mesh.attributes[SHARP_ATTR].data
+            self.sharp = _read(values, "value", len(values), np.float32)[used]
+        self.colors = _read_colors(mesh, color)
 
+        if cut:
+            self._cut_ngons(mesh)
         if np.linalg.det(matrix[:3, :3]) < 0.0:
             self._flip_faces()
 
-    def _flip_faces(self):
-        """Mirrored objects need their faces turned."""
-        ends = np.append(self.starts[1:], len(self.corners))
-        counts = ends - self.starts
-        base = np.repeat(self.starts, counts)
-        order = 2 * base + np.repeat(counts, counts) - 1 - np.arange(len(self.corners))
+    def _cut_ngons(self, mesh):
+        """Cut large faces like the viewport does.
+
+        Moving a face can change how Blender cuts it.
+        """
+        counts = np.diff(np.append(self.starts, len(self.corners)))
+        if (counts <= 4).all():
+            return
+        mesh.calc_loop_triangles()
+        total = len(mesh.loop_triangles)
+        triangles = _read(mesh.loop_triangles, "loops", total * 3, np.int32).reshape(-1, 3)
+        faces = _read(mesh.loop_triangles, "polygon_index", total, np.int32)
+        from_ngon = counts[faces] > 4
+        triangles, faces = triangles[from_ngon], faces[from_ngon]
+
+        small = counts <= 4
+        kept = np.repeat(small, counts)
+        sizes = np.concatenate([counts[small], np.full(len(triangles), 3)])
+        self.starts = np.concatenate([[0], np.cumsum(sizes)[:-1]]).astype(np.int32)
+        self.slots = np.concatenate([self.slots[small], self.slots[faces]])
+        self._reorder(np.concatenate([np.flatnonzero(kept), triangles.ravel()]))
+
+    def _reorder(self, order):
         self.corners = self.corners[order]
         self.normals = self.normals[order]
         if self.uvs is not None:
             self.uvs = self.uvs[order]
+        if self.colors is not None:
+            self.colors = self.colors[order]
+
+    def _flip_faces(self):
+        """Mirrored objects need their faces turned."""
+        counts = np.diff(np.append(self.starts, len(self.corners)))
+        order = np.repeat(2 * self.starts + counts - 1, counts) - np.arange(len(self.corners))
+        self._reorder(order)
 
 
-def read_lows(context, lows):
-    """Low to its LowData, modifiers included."""
-    copies = {ob: _copy_object(context.scene, ob) for ob in lows}
+def _read_colors(mesh, name):
+    """One color per face corner, or None."""
+    attr = mesh.color_attributes.get(name) if name else None
+    if attr is None:
+        return None
+    colors = _read(attr.data, "color", len(attr.data) * 4, np.float32).reshape(-1, 4)
+    if attr.domain == "CORNER":
+        return colors
+    return colors[_read(mesh.loops, "vertex_index", len(mesh.loops), np.int32)]
+
+
+def read_meshes(context, objs, color=None, cut=False):
+    """Object to its MeshData, modifiers included."""
+    copies = {ob: _copy_object(context.scene, ob) for ob in objs}
     try:
         context.view_layer.update()
         depsgraph = context.evaluated_depsgraph_get()
@@ -107,39 +137,59 @@ def read_lows(context, lows):
         for ob, copy in copies.items():
             evaluated = copy.evaluated_get(depsgraph)
             mesh = evaluated.to_mesh()
-            found[ob] = LowData(ob, evaluated.matrix_world, mesh)
+            if len(mesh.polygons):
+                found[ob] = MeshData(ob, evaluated.matrix_world, mesh, color, cut)
             evaluated.to_mesh_clear()
         return found
     finally:
         for copy in copies.values():
-            _remove_object(copy)
+            bpy.data.objects.remove(copy)
 
 
-def join_lows(parts):
-    """One mesh from (LowData, offset) pairs."""
-    points = np.concatenate([low.points + offset for low, offset in parts])
-    normals = np.concatenate([low.normals for low, _ in parts])
-    uvs = np.concatenate([low.uvs for low, _ in parts])
-    corners, starts, verts, loops = [], [], 0, 0
-    for low, _ in parts:
-        corners.append(low.corners + verts)
-        starts.append(low.starts + loops)
-        verts += len(low.points)
-        loops += len(low.corners)
-    corners, starts = np.concatenate(corners), np.concatenate(starts)
+def join_meshes(name, parts):
+    """One mesh from (MeshData, offset, first slot)."""
+    datas = [data for data, _, _ in parts]
+    corners, starts, slots, verts, loops = [], [], [], 0, 0
+    for data, _, slot in parts:
+        corners.append(data.corners + verts)
+        starts.append(data.starts + loops)
+        slots.append(data.slots + slot)
+        verts += len(data.points)
+        loops += len(data.corners)
+    starts = np.concatenate(starts)
+    places = np.concatenate([data.points for data in datas])
+    moved = np.concatenate([data.points + offset for data, offset, _ in parts])
 
-    mesh = bpy.data.meshes.new(TMP_PREFIX + "low")
+    mesh = bpy.data.meshes.new(TMP_PREFIX + name)
     mesh.vertices.add(verts)
-    mesh.vertices.foreach_set("co", points.astype(np.float32).ravel())
+    mesh.vertices.foreach_set("co", moved.astype(np.float32).ravel())
     mesh.loops.add(loops)
-    mesh.loops.foreach_set("vertex_index", corners.astype(np.int32))
+    mesh.loops.foreach_set("vertex_index", np.concatenate(corners).astype(np.int32))
     mesh.polygons.add(len(starts))
     mesh.polygons.foreach_set("loop_start", starts.astype(np.int32))
     mesh.polygons.foreach_set("use_smooth", np.ones(len(starts), dtype=bool))
-    layer = mesh.uv_layers.new(name="UVMap")
-    layer.uv.foreach_set("vector", uvs.astype(np.float32).ravel())
+    mesh.polygons.foreach_set("material_index", np.concatenate(slots).astype(np.int32))
+
+    if all(data.uvs is not None for data in datas):
+        layer = mesh.uv_layers.new(name="UVMap")
+        uvs = np.concatenate([data.uvs for data in datas])
+        layer.uv.foreach_set("vector", uvs.astype(np.float32).ravel())
+    if any(data.sharp is not None for data in datas):
+        attr = mesh.attributes.new(SHARP_ATTR, "FLOAT", "POINT")
+        attr.data.foreach_set("value", np.concatenate(
+            [np.zeros(len(data.points), np.float32) if data.sharp is None else data.sharp
+             for data in datas]))
+    if all(data.colors is not None for data in datas):
+        attr = mesh.color_attributes.new(TMP_PREFIX + "id", "FLOAT_COLOR", "CORNER")
+        attr.data.foreach_set("color", np.concatenate(
+            [data.colors for data in datas]).ravel())
+    # Where each point was before the move
+    attr = mesh.attributes.new(PLACE_ATTR, "FLOAT_VECTOR", "POINT")
+    attr.data.foreach_set("vector", places.astype(np.float32).ravel())
+
     mesh.update(calc_edges=True)
-    mesh.normals_split_custom_set(normals.astype(np.float32).tolist())
+    normals = np.concatenate([data.normals for data in datas]).astype(np.float32)
+    mesh.normals_split_custom_set(normals.tolist())
     return mesh
 
 
@@ -150,86 +200,96 @@ def bounds(points):
     return low, np.maximum(high - low, 1e-6)
 
 
+def spread_groups(boxes, gap):
+    """One grid cell per group."""
+    if len(boxes) == 1:
+        return [np.zeros(3)]
+    cell = max(float(size.max()) for _, size in boxes) + gap
+    side = math.ceil(round(len(boxes) ** (1.0 / 3.0), 6))
+    offsets = []
+    for index, (corner, size) in enumerate(boxes):
+        place = np.array([index % side, index // side % side, index // side ** 2])
+        offsets.append((place - (side - 1) / 2.0) * cell - corner - size / 2.0)
+    return offsets
+
+
 # --- stage -----------------------------------------------------------------
+
+class Piece:
+    """Material slots of one high, once joined."""
+
+    def __init__(self, source, first, count):
+        self.source = source
+        self.first = first
+        self.count = count
+        self.joined = None
+
 
 class Stage:
     """Objects to bake; call remove() when done."""
 
-    def __init__(self, context, pairs, low_data, extrusion, ray_distance):
+    def __init__(self, context, pairs, low_data, high_data, extrusion, ray_distance, reach):
         self.low = None
         self.highs = []
-        self._meshes = []
+        self.pieces = []
         self.ray_distance = ray_distance
         try:
-            self._build(context, pairs, low_data, extrusion)
+            self._build(context.scene, pairs, low_data, high_data, extrusion, reach)
+            context.view_layer.update()
         except Exception:
             self.remove()
             raise
 
-    def _build(self, context, pairs, low_data, extrusion):
-        scene = context.scene
-        groups = [([low_data[ob] for ob in lows], [self._add_high(scene, ob) for ob in highs])
-                  for lows, highs in pairs]
-        self._apply_modifiers(context)
-        offsets = self._spread(groups, extrusion)
+    def _build(self, scene, pairs, low_data, high_data, extrusion, reach):
+        boxes = [bounds([low_data[ob].points for ob in lows]
+                        + [high_data[ob].points for ob in highs if ob in high_data])
+                 for lows, highs in pairs]
+        size = max(float(np.linalg.norm(item[1])) for item in boxes)
+        if len(pairs) > 1 and self.ray_distance <= 0.0:
+            self.ray_distance = size + 2.0 * extrusion
+        # Far spreading would cost precision
+        gap = max(self.ray_distance, min(reach, 10.0 * size)) + 2.0 * extrusion
+        offsets = spread_groups(boxes, gap)
 
-        mesh = join_lows([(low, offset) for (lows, _), offset in zip(groups, offsets)
-                          for low in lows])
-        self._meshes.append(mesh)
-        self.low = bpy.data.objects.new(TMP_PREFIX + "low", mesh)
-        scene.collection.objects.link(self.low)
+        self.low = self._add_object(scene, join_meshes("low", [
+            (low_data[ob], offset, 0) for (lows, _), offset in zip(pairs, offsets)
+            for ob in lows]))
 
-        for (_, highs), offset in zip(groups, offsets):
-            for ob in highs:
-                ob[OFFSET_KEY] = [float(value) for value in offset]
-                matrix = ob.matrix_world.copy()
-                matrix.translation = [a + b for a, b in zip(matrix.translation, offset)]
-                ob.matrix_world = matrix
-        context.view_layer.update()
+        # Highs of one group stay separate objects
+        layers = []
+        for (_, highs), offset in zip(pairs, offsets):
+            present = [ob for ob in highs if ob in high_data]
+            for level, ob in enumerate(present):
+                if level == len(layers):
+                    layers.append([])
+                layers[level].append((ob, offset))
+        for layer in layers:
+            self._add_layer(scene, layer, high_data)
 
-    def _add_high(self, scene, ob):
-        copy = _copy_object(scene, ob)
-        self.highs.append(copy)
-        return copy
+    def _add_layer(self, scene, layer, high_data):
+        parts, pieces, first = [], [], 0
+        for ob, offset in layer:
+            count = max(len(ob.material_slots), int(high_data[ob].slots.max()) + 1, 1)
+            parts.append((high_data[ob], offset, first))
+            pieces.append(Piece(ob, first, count))
+            first += count
+        mesh = join_meshes("high", parts)
+        for _ in range(first):
+            mesh.materials.append(None)
+        joined = self._add_object(scene, mesh)
+        for piece in pieces:
+            piece.joined = joined
+        self.highs.append(joined)
+        self.pieces.extend(pieces)
 
-    def _apply_modifiers(self, context):
-        """Freeze shapes before anything moves."""
-        context.view_layer.update()
-        depsgraph = context.evaluated_depsgraph_get()
-        frozen = [(ob, bpy.data.meshes.new_from_object(
-            ob.evaluated_get(depsgraph), preserve_all_data_layers=True, depsgraph=depsgraph))
-            for ob in self.highs if ob.modifiers]
-        for ob, mesh in frozen:
-            ob.modifiers.clear()
-            ob.data = mesh
-            self._meshes.append(mesh)
-
-    def _spread(self, groups, extrusion):
-        """One grid cell per group."""
-        if len(groups) == 1:
-            return [np.zeros(3)]
-        boxes = [bounds([low.points for low in lows] + [_box_points(ob) for ob in highs])
-                 for lows, highs in groups]
-        size = max(float(np.linalg.norm(item[1])) for item in boxes) + 2.0 * extrusion
-        if self.ray_distance <= 0.0:
-            self.ray_distance = size
-        cell = (size + self.ray_distance) * GAP
-        side = math.ceil(round(len(groups) ** (1.0 / 3.0), 6))
-        offsets = []
-        for index, (corner, extent) in enumerate(boxes):
-            place = np.array([index % side, index // side % side, index // side ** 2])
-            offsets.append((place - (side - 1) / 2.0) * cell - corner - extent / 2.0)
-        return offsets
+    def _add_object(self, scene, mesh):
+        ob = bpy.data.objects.new(mesh.name, mesh)
+        scene.collection.objects.link(ob)
+        return ob
 
     def remove(self):
         for ob in self.highs + ([self.low] if self.low else []):
+            mesh = ob.data
             bpy.data.objects.remove(ob)
-        for mesh in self._meshes:
             bpy.data.meshes.remove(mesh)
-        self.highs, self.low, self._meshes = [], None, []
-
-
-def _box_points(ob):
-    matrix = np.array(ob.matrix_world)
-    corners = np.array([tuple(corner) for corner in ob.bound_box])
-    return corners @ matrix[:3, :3].T + matrix[:3, 3]
+        self.highs, self.pieces, self.low = [], [], None

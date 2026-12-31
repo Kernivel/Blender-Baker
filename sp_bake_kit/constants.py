@@ -45,7 +45,7 @@ SUGGEST_KEY = "pbk_bake_suggest"
 SUGGEST_SHARE_KEY = "pbk_bake_suggest_share"
 BAKE_KEYS = (BAKE_GROUP_KEY, BAKE_ROLE_KEY, SUGGEST_KEY, SUGGEST_SHARE_KEY)
 
-OFFSET_KEY = "pbk_offset"
+PLACE_ATTR = "pbk_place"
 PART_KEY = "pbk_part"
 PART_MAT_KEY = "pbk_part_material"
 

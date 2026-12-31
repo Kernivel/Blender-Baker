@@ -6,7 +6,7 @@ import bpy
 import numpy as np
 from bpy.types import Operator
 
-from .bevel import bevel_buckets
+from .bevel import resolve_bevel
 from .constants import MAP_DEFS, TMP_PREFIX
 from .groups import check_highs
 from .images import (
@@ -20,7 +20,6 @@ from .images import (
 from .jobs import list_jobs, part_objects
 from .objects import (
     plasticity_face_ids,
-    restore_object_materials,
     write_corner_colors,
 )
 from .shading import (
@@ -32,7 +31,7 @@ from .shading import (
     mat_world_normal,
     palette,
 )
-from .stage import Stage, StageError, bounds, read_lows
+from .stage import Stage, StageError, bounds, read_meshes
 
 
 class PBK_OT_bake(Operator):
@@ -64,10 +63,7 @@ class PBK_OT_bake(Operator):
             return {"CANCELLED"}
         os.makedirs(out_dir, exist_ok=True)
 
-        highs = list(dict.fromkeys(ob for job in jobs for _, group in job.pairs
-                                   for ob in group))
-        state = self._save_state(context, highs)
-        self._materials = state["materials"]
+        state = self._save_state(context)
         error = None
         try:
             self._setup_scene(scene, p)
@@ -87,10 +83,11 @@ class PBK_OT_bake(Operator):
     def _bake_jobs(self, context, p, scene, jobs, enabled, out_dir):
         # Every material shares one position range
         known = part_objects(scene, p) or [ob for job in jobs for ob in job.lows]
-        low_data = read_lows(context, known)
+        # A cage needs the same faces
+        low_data = read_meshes(context, known, cut=bool(p.parts))
         for job in jobs:
             for ob in job.lows:
-                if low_data[ob].uvs is None:
+                if ob not in low_data or low_data[ob].uvs is None:
                     raise StageError("{} has no UV map".format(ob.name))
         self._bounds = bounds([low.points for low in low_data.values()])
 
@@ -107,14 +104,14 @@ class PBK_OT_bake(Operator):
         tmp_data = []
         stage = None
         try:
+            color = None
             if any(m[0] == "id" for m in enabled):
-                self._write_id_colors(p, job.highs, tmp_data)
-            stage = Stage(context, job.pairs, low_data, p.cage_extrusion,
-                          p.max_ray_distance)
+                color = self._find_id_colors(p, job.highs, tmp_data)
+            high_data = read_meshes(context, job.highs, color)
+            stage = Stage(context, job.pairs, low_data, high_data, p.cage_extrusion,
+                          p.max_ray_distance, max(p.ao_distance, p.thickness_distance))
             scene.render.bake.max_ray_distance = stage.ray_distance
-            self._resolution = job.resolution
-            self._originals = {copy: self._materials[ob]
-                               for ob, copy in zip(job.highs, stage.highs)}
+            self._resolution, self._pieces = job.resolution, stage.pieces
             self._run(context, p, scene, stage.low, stage.highs, enabled, out_dir,
                       job.prefix, tmp_data)
         finally:
@@ -124,7 +121,7 @@ class PBK_OT_bake(Operator):
 
     # -- scene state --
 
-    def _save_state(self, context, highs):
+    def _save_state(self, context):
         scene = context.scene
         vs = scene.view_settings
         ims = scene.render.image_settings
@@ -157,7 +154,6 @@ class PBK_OT_bake(Operator):
             "active": context.view_layer.objects.active,
             "selected": list(context.selected_objects),
             "hide_render": {o: o.hide_render for o in scene.objects},
-            "materials": {o: [s.material for s in o.material_slots] for o in highs},
         }
 
     def _restore_state(self, context, st):
@@ -166,8 +162,6 @@ class PBK_OT_bake(Operator):
         ims = scene.render.image_settings
         bake = scene.render.bake
 
-        for ob, mats in st["materials"].items():
-            restore_object_materials(ob, mats)
         for ob, hidden in st["hide_render"].items():
             ob.hide_render = hidden
 
@@ -249,13 +243,10 @@ class PBK_OT_bake(Operator):
 
     # -- materials --
 
-    def _assign(self, objs, mat):
-        for ob in objs:
-            if not ob.material_slots:
-                ob.data.materials.append(mat)
-            else:
-                for slot in ob.material_slots:
-                    slot.material = mat
+    def _assign(self, pieces, mat):
+        for piece in pieces:
+            for index in range(piece.first, piece.first + piece.count):
+                piece.joined.data.materials[index] = mat
 
     def _setup_target(self, low, image, tmp_data):
         """Give every low poly material an active Image Texture pointing at `image`."""
@@ -334,32 +325,32 @@ class PBK_OT_bake(Operator):
 
         # high poly materials, per map
         if key == "normal":
-            self._assign_bevel(highs, p, mat_bevel_normal, tmp_data)
+            self._assign_bevel(p, mat_bevel_normal, tmp_data)
             bake_type = "NORMAL"
             scene.cycles.samples = 1
         elif key == "wsnormal":
-            self._assign_bevel(highs, p, mat_world_normal, tmp_data)
+            self._assign_bevel(p, mat_world_normal, tmp_data)
             bake_type = "EMIT"
             scene.cycles.samples = 1
         elif key == "position":
-            self._assign(highs, self._track(mat_position(*self._bounds), tmp_data))
+            self._assign(self._pieces, self._track(mat_position(*self._bounds), tmp_data))
             bake_type = "EMIT"
             scene.cycles.samples = 1
         elif key == "ao":
-            self._assign(highs, self._track(
+            self._assign(self._pieces, self._track(
                 mat_occlusion(p.ao_distance, p.ao_samples, False, False), tmp_data))
             bake_type = "EMIT"
             scene.cycles.samples = p.occlusion_scene_samples
             scene.cycles.use_denoising = p.bake_denoise
         elif key == "thickness":
-            self._assign(highs, self._track(
+            self._assign(self._pieces, self._track(
                 mat_occlusion(p.thickness_distance, p.ao_samples, True, p.thickness_invert),
                 tmp_data))
             bake_type = "EMIT"
             scene.cycles.samples = p.occlusion_scene_samples
             scene.cycles.use_denoising = p.bake_denoise
         elif key == "id":
-            self._assign_id(p, highs, tmp_data)
+            self._assign_id(p, tmp_data)
             bake_type = "EMIT"
             scene.cycles.samples = 1
         else:
@@ -382,19 +373,28 @@ class PBK_OT_bake(Operator):
 
         return get_pixels(img)
 
-    def _assign_bevel(self, highs, p, factory, tmp_data):
-        """One material per bevel setting: the default, plus each group in use."""
-        for (radius, samples, mask), objs in bevel_buckets(highs, p).items():
-            self._assign(objs, self._track(factory(radius, samples, mask), tmp_data))
+    def _assign_bevel(self, p, factory, tmp_data):
+        """One material per bevel setting."""
+        buckets = {}
+        for piece in self._pieces:
+            buckets.setdefault(resolve_bevel(piece.source, p), []).append(piece)
+        for (radius, samples, mask), pieces in buckets.items():
+            self._assign(pieces, self._track(factory(radius, samples, mask), tmp_data))
 
     def _track(self, mat, tmp_data):
         tmp_data.append(("material", mat))
         return mat
 
-    def _write_id_colors(self, p, highs, tmp_data):
-        """Color by CAD face, before modifiers apply."""
+    def _find_id_colors(self, p, highs, tmp_data):
+        """Name of the color attribute, or None."""
+        if p.id_source == "COLOR_ATTR":
+            for ob in highs:
+                if p.id_attribute not in ob.data.color_attributes:
+                    raise ValueError("{} has no color named {}".format(
+                        ob.name, p.id_attribute))
+            return p.id_attribute
         if p.id_source != "PLASTICITY":
-            return
+            return None
         per_obj = {}
         for ob in highs:
             ids = plasticity_face_ids(ob.data)
@@ -407,36 +407,28 @@ class PBK_OT_bake(Operator):
             colors = np.array([lut[i] for i in ids], dtype=np.float32)
             name = write_corner_colors(ob.data, colors)
             tmp_data.append(("attribute", (ob.data, name)))
+        return TMP_PREFIX + "id"
 
-    def _assign_id(self, p, highs, tmp_data):
-        mode = p.id_source
-
-        if mode == "PLASTICITY":
-            self._assign(highs, self._track(mat_color_attribute(TMP_PREFIX + "id"), tmp_data))
-
-        elif mode == "COLOR_ATTR":
-            missing = [ob.name for ob in highs if p.id_attribute not in ob.data.color_attributes]
-            if missing:
-                raise ValueError("Colour attribute '{}' missing on: {}".format(
-                    p.id_attribute, ", ".join(missing[:5])))
-            self._assign(highs, self._track(mat_color_attribute(p.id_attribute), tmp_data))
-
-        elif mode == "MATERIAL":
-            # Earlier maps replaced the slots
-            originals = self._originals
-            names = sorted({mat.name for mats in originals.values() for mat in mats if mat})
+    def _assign_id(self, p, tmp_data):
+        if p.id_source in ("PLASTICITY", "COLOR_ATTR"):
+            self._assign(self._pieces, self._track(
+                mat_color_attribute(TMP_PREFIX + "id"), tmp_data))
+        elif p.id_source == "MATERIAL":
+            used = {piece: [slot.material for slot in piece.source.material_slots]
+                    for piece in self._pieces}
+            names = sorted({mat.name for mats in used.values() for mat in mats if mat})
             if not names:
                 raise ValueError("No material on the high poly")
-            lut = {}
-            for name, col in zip(names, palette(len(names))):
-                lut[name] = self._track(mat_flat("id_" + name, col), tmp_data)
-            for ob in highs:
-                for slot, mat in zip(ob.material_slots, originals[ob]):
-                    slot.material = lut[mat.name] if mat else None
-
+            lut = {name: self._track(mat_flat("id_" + name, col), tmp_data)
+                   for name, col in zip(names, palette(len(names)))}
+            for piece, mats in used.items():
+                for index, mat in enumerate(mats):
+                    if mat:
+                        piece.joined.data.materials[piece.first + index] = lut[mat.name]
         else:  # OBJECT
-            for ob, col in zip(highs, palette(len(highs))):
-                self._assign([ob], self._track(mat_flat("id_" + ob.name, col), tmp_data))
+            for piece, col in zip(self._pieces, palette(len(self._pieces))):
+                self._assign([piece], self._track(
+                    mat_flat("id_" + piece.source.name, col), tmp_data))
 
     def _save_array(self, scene, arr, key, out_dir, prefix):
         depth, view = next((m[3], m[4]) for m in MAP_DEFS if m[0] == key)

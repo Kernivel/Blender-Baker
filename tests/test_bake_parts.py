@@ -195,6 +195,12 @@ result, message = bake()
 check("single low", result == {"FINISHED"}
       and at(read(p, "Rock_low_id.png"), 0.5, 0.5) == [0, 1, 0], message)
 
+p.cage_object = plane("Cage", (0, 0, 0.02))
+p.output_dir = tempfile.mkdtemp()
+result, message = bake()
+check("cage", result == {"FINISHED"}
+      and at(read(p, "Rock_low_id.png"), 0.5, 0.5) == [0, 1, 0], message)
+
 kit.unregister()
 print("=== {} ===".format("FAILED: " + ", ".join(FAILURES) if FAILURES
                           else "ALL CHECKS PASSED"))

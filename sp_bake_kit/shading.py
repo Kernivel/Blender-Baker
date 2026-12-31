@@ -9,7 +9,7 @@ import colorsys
 
 import bpy
 
-from .constants import OFFSET_KEY, TMP_PREFIX
+from .constants import PLACE_ATTR, TMP_PREFIX
 
 
 # --- colour helpers --------------------------------------------------------
@@ -117,10 +117,12 @@ def mat_world_normal(radius, samples, sharp_attr=None):
 
 
 def mat_position(bmin, bsize):
-    """Emission = world position normalised over the low poly bounding box."""
+    """Emission = world position normalised over the given bounding box."""
     mat, nt, emi = _emission_mat("position")
-    geo = nt.nodes.new("ShaderNodeNewGeometry")
-    geo.location = (-400, 0)
+    # Position before the stage moved it
+    place = nt.nodes.new("ShaderNodeAttribute")
+    place.attribute_name = PLACE_ATTR
+    place.location = (-400, 0)
     sub = nt.nodes.new("ShaderNodeVectorMath")
     sub.operation = "SUBTRACT"
     sub.location = (-200, 0)
@@ -129,17 +131,7 @@ def mat_position(bmin, bsize):
     div.operation = "DIVIDE"
     div.location = (0, 0)
     div.inputs[1].default_value = bsize
-    # Undo the move made by the stage
-    offset = nt.nodes.new("ShaderNodeAttribute")
-    offset.attribute_type = "OBJECT"
-    offset.attribute_name = OFFSET_KEY
-    offset.location = (-600, -200)
-    back = nt.nodes.new("ShaderNodeVectorMath")
-    back.operation = "SUBTRACT"
-    back.location = (-300, 0)
-    nt.links.new(geo.outputs["Position"], back.inputs[0])
-    nt.links.new(offset.outputs["Vector"], back.inputs[1])
-    nt.links.new(back.outputs["Vector"], sub.inputs[0])
+    nt.links.new(place.outputs["Vector"], sub.inputs[0])
     nt.links.new(sub.outputs["Vector"], div.inputs[0])
     nt.links.new(div.outputs["Vector"], emi.inputs["Color"])
     return mat
