@@ -6,8 +6,10 @@ import bpy
 from bpy.types import Operator
 
 from .constants import ORIG_MATS_KEY, PREV_HIDE_KEY, PREVIEW_MAT
+from .groups import known_highs
 from .images import result_image
-from .objects import resolve_targets, restore_object_materials
+from .jobs import preview_sets
+from .objects import restore_object_materials
 from .shading import build_preview_nodes
 
 
@@ -23,72 +25,75 @@ def shade_material_preview(context):
                 space.shading.type = "MATERIAL"
 
 
-def preview_prefix(context, p):
-    low = p.low_object or context.active_object
-    prefix = p.name_prefix.strip()
-    if not prefix:
-        prefix = low.name if low else ""
-    return low, prefix
+def _preview_name(prefix):
+    return "{}_{}".format(PREVIEW_MAT, prefix)
+
+
+def _build_preview(p, prefix, create):
+    """Preview material of one file set, or None."""
+    name = _preview_name(prefix)
+    mat = bpy.data.materials.get(name)
+    img, _ = result_image(bpy.path.abspath(p.output_dir), prefix, p.preview_map)
+    if img is None or (mat is None and not create):
+        return None
+    if mat is None:
+        mat = bpy.data.materials.new(name)
+    build_preview_nodes(mat, img, p.preview_map, p.normal_format,
+                        p.bevel_preview_roughness)
+    return mat
 
 
 def refresh_preview(context, p):
-    """Update the preview material when one already exists (called by the enum)."""
-    mat = bpy.data.materials.get(PREVIEW_MAT)
-    if mat is None:
-        return
-    _, prefix = preview_prefix(context, p)
-    img, _ = result_image(bpy.path.abspath(p.output_dir), prefix, p.preview_map)
-    if img is not None:
-        build_preview_nodes(mat, img, p.preview_map, p.normal_format,
-                            p.bevel_preview_roughness)
+    """Follow the map menu while previewing."""
+    for prefix, _ in preview_sets(context, p):
+        _build_preview(p, prefix, False)
+
+
+def preview_active(context):
+    return any(ORIG_MATS_KEY in ob for ob in context.scene.objects)
+
+
+def _show_material(ob, mat):
+    # Keep the originals from the first click
+    if ORIG_MATS_KEY not in ob:
+        ob[ORIG_MATS_KEY] = json.dumps(
+            [s.material.name if s.material else "" for s in ob.material_slots])
+    if not ob.material_slots:
+        ob.data.materials.append(mat)
+    for slot in ob.material_slots:
+        slot.material = mat
 
 
 class PBK_OT_preview(Operator):
     bl_idname = "pbk.preview"
     bl_label = "Show in viewport"
-    bl_description = ("Show the chosen map on the low poly. The normal map is lit, so "
-                      "the chamfer is visible; every other map is shown flat")
+    bl_description = "Show the chosen map on the low polys"
     bl_options = {"REGISTER", "UNDO"}
 
     def execute(self, context):
         p = context.scene.pbk
-        low, prefix = preview_prefix(context, p)
-        if low is None or low.type != "MESH":
-            self.report({"ERROR"}, "No low poly mesh set")
+        count = 0
+        for prefix, lows in preview_sets(context, p):
+            mat = _build_preview(p, prefix, True)
+            if mat is None:
+                continue
+            for ob in lows:
+                _show_material(ob, mat)
+            count += 1
+        if not count:
+            self.report({"ERROR"}, "Map missing, bake first")
             return {"CANCELLED"}
-
-        out_dir = bpy.path.abspath(p.output_dir)
-        img, path = result_image(out_dir, prefix, p.preview_map)
-        if img is None:
-            self.report({"ERROR"}, "Map missing, bake first: {}".format(path))
-            return {"CANCELLED"}
-
-        mat = bpy.data.materials.get(PREVIEW_MAT)
-        if mat is None:
-            mat = bpy.data.materials.new(PREVIEW_MAT)
-        build_preview_nodes(mat, img, p.preview_map, p.normal_format,
-                            p.bevel_preview_roughness)
-
-        # Only remember the original materials on the first activation, or a
-        # second click would record the preview material itself.
-        if ORIG_MATS_KEY not in low:
-            low[ORIG_MATS_KEY] = json.dumps(
-                [s.material.name if s.material else "" for s in low.material_slots])
-        if not low.material_slots:
-            low.data.materials.append(mat)
-        else:
-            for slot in low.material_slots:
-                slot.material = mat
 
         if p.preview_hide_high:
-            _, highs, _ = resolve_targets(context, p)
-            for ob in highs:
+            for ob in known_highs(context, p):
+                if ob.name not in context.view_layer.objects:
+                    continue
                 if PREV_HIDE_KEY not in ob:
                     ob[PREV_HIDE_KEY] = ob.hide_get()
                 ob.hide_set(True)
 
         shade_material_preview(context)
-        self.report({"INFO"}, "Preview: {}".format(img.name))
+        self.report({"INFO"}, "{} set(s) shown".format(count))
         return {"FINISHED"}
 
 
@@ -99,19 +104,16 @@ class PBK_OT_preview_off(Operator):
     bl_options = {"REGISTER", "UNDO"}
 
     def execute(self, context):
-        p = context.scene.pbk
-        low, _ = preview_prefix(context, p)
-
-        if low is not None and ORIG_MATS_KEY in low:
-            restore_object_materials(low, json.loads(low[ORIG_MATS_KEY]))
-            del low[ORIG_MATS_KEY]
-
         for ob in context.scene.objects:
+            if ORIG_MATS_KEY in ob:
+                restore_object_materials(ob, json.loads(ob[ORIG_MATS_KEY]))
+                del ob[ORIG_MATS_KEY]
             if PREV_HIDE_KEY in ob:
-                ob.hide_set(bool(ob[PREV_HIDE_KEY]))
+                if ob.name in context.view_layer.objects:
+                    ob.hide_set(bool(ob[PREV_HIDE_KEY]))
                 del ob[PREV_HIDE_KEY]
 
-        mat = bpy.data.materials.get(PREVIEW_MAT)
-        if mat is not None and mat.users == 0:
-            bpy.data.materials.remove(mat)
+        for mat in list(bpy.data.materials):
+            if mat.name.startswith(PREVIEW_MAT) and mat.users == 0:
+                bpy.data.materials.remove(mat)
         return {"FINISHED"}

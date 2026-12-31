@@ -113,6 +113,16 @@ def bake_targets(context, p):
     return low, group_objects(context.scene, uid)[0], err
 
 
+def known_highs(context, p):
+    """High collection, else grouped, else selected."""
+    if not p.high_collection:
+        grouped = [ob for ob in context.scene.objects
+                   if ob.type == "MESH" and ob.get(BAKE_ROLE_KEY) == HIGH]
+        if grouped:
+            return grouped
+    return resolve_targets(context, p)[1]
+
+
 # --- matching --------------------------------------------------------------
 
 def guess_role(ob, p, high_set, low_set):

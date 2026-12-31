@@ -2,7 +2,7 @@ schema_version = "1.0.0"
 
 id = "sp_bake_kit"
 name = "SP Bake Kit"
-version = "1.7.0"
+version = "1.8.0"
 tagline = "Bake Substance Painter mesh maps with a raytraced bevel"
 maintainer = "Custom"
 type = "add-on"

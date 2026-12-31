@@ -5,11 +5,10 @@ import os
 import bpy
 import numpy as np
 from bpy.types import Operator
-from mathutils import Vector
 
 from .bevel import bevel_buckets
 from .constants import MAP_DEFS, TMP_PREFIX
-from .groups import bake_targets, check_highs
+from .groups import check_highs
 from .images import (
     curvature_from_normal,
     get_pixels,
@@ -18,6 +17,7 @@ from .images import (
     set_pixels,
     yup_swizzle,
 )
+from .jobs import list_jobs, part_objects
 from .objects import (
     plasticity_face_ids,
     restore_object_materials,
@@ -32,6 +32,7 @@ from .shading import (
     mat_world_normal,
     palette,
 )
+from .stage import Stage, StageError, bounds, read_lows
 
 
 class PBK_OT_bake(Operator):
@@ -44,56 +45,86 @@ class PBK_OT_bake(Operator):
         p = context.scene.pbk
         scene = context.scene
 
-        low, highs, err = bake_targets(context, p)
-        if err:
-            self.report({"ERROR"}, err)
-            return {"CANCELLED"}
-        if not low.data.uv_layers:
-            self.report({"ERROR"}, "The low poly has no UV map")
-            return {"CANCELLED"}
-        if not highs:
-            self.report({"ERROR"}, "No high poly (collection or selection)")
-            return {"CANCELLED"}
-
         left = check_highs(context, p)
         if left:
-            p.ui_tab = "GROUPS"
-            p.show_groups_pending = True
-            self.report({"ERROR"}, "{} high without low, see Groups tab".format(len(left)))
+            p.tab = "INPUT"
+            p.show_input_pending = True
+            self.report({"ERROR"}, "{} high without low, see Input tab".format(len(left)))
             return {"CANCELLED"}
 
         enabled = [m for m in MAP_DEFS if getattr(p, "map_" + m[0])]
-        if not enabled:
-            self.report({"ERROR"}, "No map enabled")
-            return {"CANCELLED"}
-
+        jobs, err = list_jobs(context, p)
+        if not err and not enabled:
+            err = "No map enabled"
         out_dir = bpy.path.abspath(p.output_dir)
-        if not out_dir:
-            self.report({"ERROR"}, "No output folder set")
+        if not err and not out_dir:
+            err = "No output folder set"
+        if err:
+            self.report({"ERROR"}, err)
             return {"CANCELLED"}
         os.makedirs(out_dir, exist_ok=True)
 
-        prefix = p.name_prefix.strip() or low.name
-
-        state = self._save_state(context, highs, low)
-        tmp_data = []   # materials / images / attributes to delete at the end
+        highs = list(dict.fromkeys(ob for job in jobs for _, group in job.pairs
+                                   for ob in group))
+        state = self._save_state(context, highs)
+        self._materials = state["materials"]
+        error = None
         try:
             self._setup_scene(scene, p)
-            self._run(context, p, scene, low, highs, enabled, out_dir, prefix, tmp_data)
+            self._bake_jobs(context, p, scene, jobs, enabled, out_dir)
         except Exception as exc:  # the scene must be restored no matter what
+            error = exc
+        finally:
             self._restore_state(context, state)
-            self._cleanup(tmp_data)
-            self.report({"ERROR"}, "Bake aborted: {}".format(exc))
+        if error is not None:
+            self.report({"ERROR"}, "Bake aborted: {}".format(error))
             return {"CANCELLED"}
 
-        self._restore_state(context, state)
-        self._cleanup(tmp_data)
-        self.report({"INFO"}, "{} map(s) baked in {}".format(len(enabled), out_dir))
+        self.report({"INFO"}, "{} map(s) baked in {}".format(
+            len(enabled) * len(jobs), out_dir))
         return {"FINISHED"}
+
+    def _bake_jobs(self, context, p, scene, jobs, enabled, out_dir):
+        # Every material shares one position range
+        known = part_objects(scene, p) or [ob for job in jobs for ob in job.lows]
+        low_data = read_lows(context, known)
+        for job in jobs:
+            for ob in job.lows:
+                if low_data[ob].uvs is None:
+                    raise StageError("{} has no UV map".format(ob.name))
+        self._bounds = bounds([low.points for low in low_data.values()])
+
+        manager = context.window_manager
+        manager.progress_begin(0, len(jobs))
+        try:
+            for index, job in enumerate(jobs):
+                manager.progress_update(index)
+                self._bake_job(context, p, scene, job, low_data, enabled, out_dir)
+        finally:
+            manager.progress_end()
+
+    def _bake_job(self, context, p, scene, job, low_data, enabled, out_dir):
+        tmp_data = []
+        stage = None
+        try:
+            if any(m[0] == "id" for m in enabled):
+                self._write_id_colors(p, job.highs, tmp_data)
+            stage = Stage(context, job.pairs, low_data, p.cage_extrusion,
+                          p.max_ray_distance)
+            scene.render.bake.max_ray_distance = stage.ray_distance
+            self._resolution = job.resolution
+            self._originals = {copy: self._materials[ob]
+                               for ob, copy in zip(job.highs, stage.highs)}
+            self._run(context, p, scene, stage.low, stage.highs, enabled, out_dir,
+                      job.prefix, tmp_data)
+        finally:
+            if stage is not None:
+                stage.remove()
+            self._cleanup(tmp_data)
 
     # -- scene state --
 
-    def _save_state(self, context, highs, low):
+    def _save_state(self, context, highs):
         scene = context.scene
         vs = scene.view_settings
         ims = scene.render.image_settings
@@ -125,8 +156,8 @@ class PBK_OT_bake(Operator):
             "normal_b": bake.normal_b,
             "active": context.view_layer.objects.active,
             "selected": list(context.selected_objects),
-            "hide_render": {o: o.hide_render for o in list(highs) + [low]},
-            "materials": {o: [s.material for s in o.material_slots] for o in list(highs) + [low]},
+            "hide_render": {o: o.hide_render for o in scene.objects},
+            "materials": {o: [s.material for s in o.material_slots] for o in highs},
         }
 
     def _restore_state(self, context, st):
@@ -189,6 +220,9 @@ class PBK_OT_bake(Operator):
 
     def _setup_scene(self, scene, p):
         self._filter_size = scene.render.filter_size
+        # Only the stage is rendered
+        for ob in scene.objects:
+            ob.hide_render = True
         scene.render.engine = "CYCLES"
         scene.cycles.device = p.device
         scene.cycles.use_denoising = False
@@ -201,8 +235,9 @@ class PBK_OT_bake(Operator):
         bake.use_selected_to_active = True
         bake.cage_extrusion = p.cage_extrusion
         bake.max_ray_distance = p.max_ray_distance
-        bake.use_cage = bool(p.cage_object)
-        bake.cage_object = p.cage_object
+        cage = None if p.parts else p.cage_object
+        bake.use_cage = bool(cage)
+        bake.cage_object = cage
         bake.margin = p.margin
         bake.margin_type = "ADJACENT_FACES"
         bake.normal_space = "TANGENT"
@@ -262,10 +297,6 @@ class PBK_OT_bake(Operator):
         # not requested, just do not save it
         need_normal = "normal" in keys or "curvature" in keys
 
-        for ob in highs:
-            ob.hide_render = False
-        low.hide_render = False
-
         jobs = []
         if need_normal:
             jobs.append("normal")
@@ -289,7 +320,7 @@ class PBK_OT_bake(Operator):
             self._save_array(scene, arr, key, out_dir, prefix)
 
     def _bake_one(self, context, p, scene, low, highs, key, tmp_data):
-        res = int(p.resolution)
+        res = self._resolution
         is_id = key == "id"
         # normal, position, wsnormal and id are deterministic at 1 sample:
         # denoising them would smooth exact data
@@ -311,8 +342,7 @@ class PBK_OT_bake(Operator):
             bake_type = "EMIT"
             scene.cycles.samples = 1
         elif key == "position":
-            bmin, bsize = self._bbox(low)
-            self._assign(highs, self._track(mat_position(bmin, bsize), tmp_data))
+            self._assign(highs, self._track(mat_position(*self._bounds), tmp_data))
             bake_type = "EMIT"
             scene.cycles.samples = 1
         elif key == "ao":
@@ -361,37 +391,28 @@ class PBK_OT_bake(Operator):
         tmp_data.append(("material", mat))
         return mat
 
-    def _bbox(self, ob):
-        corners = [ob.matrix_world @ Vector(c) for c in ob.bound_box]
-        xs = [c.x for c in corners]
-        ys = [c.y for c in corners]
-        zs = [c.z for c in corners]
-        bmin = (min(xs), min(ys), min(zs))
-        size = (max(max(xs) - bmin[0], 1e-6),
-                max(max(ys) - bmin[1], 1e-6),
-                max(max(zs) - bmin[2], 1e-6))
-        return bmin, size
+    def _write_id_colors(self, p, highs, tmp_data):
+        """Color by CAD face, before modifiers apply."""
+        if p.id_source != "PLASTICITY":
+            return
+        per_obj = {}
+        for ob in highs:
+            ids = plasticity_face_ids(ob.data)
+            if ids is None:
+                raise ValueError("{} has no Plasticity faces, change ID source".format(ob.name))
+            per_obj[ob] = ids
+        all_ids = sorted({i for ids in per_obj.values() for i in ids})
+        lut = dict(zip(all_ids, palette(len(all_ids))))
+        for ob, ids in per_obj.items():
+            colors = np.array([lut[i] for i in ids], dtype=np.float32)
+            name = write_corner_colors(ob.data, colors)
+            tmp_data.append(("attribute", (ob.data, name)))
 
     def _assign_id(self, p, highs, tmp_data):
         mode = p.id_source
 
         if mode == "PLASTICITY":
-            all_ids = set()
-            per_obj = {}
-            for ob in highs:
-                ids = plasticity_face_ids(ob.data)
-                if ids is None:
-                    raise ValueError(
-                        "{} has no Plasticity groups (mesh['groups'])".format(ob.name))
-                per_obj[ob] = ids
-                all_ids.update(ids)
-            lut = {fid: col for fid, col in zip(sorted(all_ids), palette(len(all_ids)))}
-            mat = self._track(mat_color_attribute(TMP_PREFIX + "id"), tmp_data)
-            for ob, ids in per_obj.items():
-                cols = np.array([lut[i] for i in ids], dtype=np.float32)
-                name = write_corner_colors(ob.data, cols)
-                tmp_data.append(("attribute", (ob.data, name)))
-            self._assign(highs, mat)
+            self._assign(highs, self._track(mat_color_attribute(TMP_PREFIX + "id"), tmp_data))
 
         elif mode == "COLOR_ATTR":
             missing = [ob.name for ob in highs if p.id_attribute not in ob.data.color_attributes]
@@ -401,17 +422,17 @@ class PBK_OT_bake(Operator):
             self._assign(highs, self._track(mat_color_attribute(p.id_attribute), tmp_data))
 
         elif mode == "MATERIAL":
-            names = sorted({s.material.name for ob in highs for s in ob.material_slots
-                            if s.material})
+            # Earlier maps replaced the slots
+            originals = self._originals
+            names = sorted({mat.name for mats in originals.values() for mat in mats if mat})
             if not names:
                 raise ValueError("No material on the high poly")
             lut = {}
             for name, col in zip(names, palette(len(names))):
                 lut[name] = self._track(mat_flat("id_" + name, col), tmp_data)
             for ob in highs:
-                for slot in ob.material_slots:
-                    if slot.material:
-                        slot.material = lut[slot.material.name]
+                for slot, mat in zip(ob.material_slots, originals[ob]):
+                    slot.material = lut[mat.name] if mat else None
 
         else:  # OBJECT
             for ob, col in zip(highs, palette(len(highs))):

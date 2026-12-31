@@ -24,7 +24,8 @@ from .constants import (
     UNIT_ITEMS,
     to_metres,
 )
-from .objects import resolve_targets, restore_object_materials
+from .groups import known_highs
+from .objects import restore_object_materials
 from .shading import mat_bevel_preview
 from .viewport import apply_studio, area_key, capture_shading, read_backups, write_backups
 
@@ -210,7 +211,7 @@ def bevel_preview_objects(context):
 
 
 def is_bevel_preview_active(context, p):
-    _, highs, _ = resolve_targets(context, p)
+    highs = known_highs(context, p)
     return bool(highs) and all(BEVEL_ORIG_MATS_KEY in ob for ob in highs)
 
 
@@ -247,7 +248,7 @@ def refresh_bevel_preview(context):
     if not active:
         return
     clear_bevel_materials(active)
-    _, highs, _ = resolve_targets(context, p)
+    highs = known_highs(context, p)
     if highs:
         apply_bevel_materials(context, highs, p)
 
@@ -270,9 +271,9 @@ class PBK_OT_bevel_preview(Operator):
             self.report({"INFO"}, "Chamfer preview stopped")
             return {"FINISHED"}
 
-        _, highs, err = resolve_targets(context, p)
-        if err or not highs:
-            self.report({"ERROR"}, err or "No high poly (collection or selection)")
+        highs = known_highs(context, p)
+        if not highs:
+            self.report({"ERROR"}, "No high poly, see Input tab")
             return {"CANCELLED"}
 
         apply_bevel_materials(context, highs, p)

@@ -5,6 +5,8 @@ import re
 
 import bpy
 from bpy.props import (
+    BoolProperty,
+    EnumProperty,
     FloatVectorProperty,
     IntProperty,
     PointerProperty,
@@ -18,6 +20,7 @@ from .constants import (
     ORIG_MATS_KEY,
     PART_KEY,
     PART_MAT_KEY,
+    RESOLUTION_ITEMS,
 )
 from .groups import HIGH, LOW, collection_sets, group_objects, guess_role, select_objects
 from .shading import palette
@@ -131,13 +134,18 @@ def _recolor_material(self, context):
 class PBK_Part(PropertyGroup):
     name: StringProperty(
         name="Name", default="Part", update=_rename_material,
-        description="Also the material and texture set name")
+        description="Name of the material and its texture set")
     # Objects store this, so renaming works
     uid: IntProperty(name="Id", default=0)
     material: PointerProperty(name="Material", type=bpy.types.Material)
     color: FloatVectorProperty(
         name="Color", subtype="COLOR", size=3, min=0.0, max=1.0,
         default=(0.8, 0.8, 0.8), update=_recolor_material)
+    bake: BoolProperty(
+        name="Bake", default=True, description="Produce the maps of this material")
+    resolution: EnumProperty(
+        name="Resolution", items=RESOLUTION_ITEMS, default="2048",
+        description="Size of the maps of this material")
 
 
 def create_part(p, name):
@@ -153,6 +161,7 @@ def create_part(p, name):
     part.name = unique
     part.color = mat.diffuse_color[:3]
     part.material = mat
+    part.resolution = p.resolution
     return part
 
 
@@ -223,7 +232,7 @@ def guess_parts(scene, p):
 class PBK_OT_parts_fill(Operator):
     bl_idname = "pbk.parts_fill"
     bl_label = "Fill from collections"
-    bl_description = "Create one part per main collection; keep existing choices"
+    bl_description = "One material per main collection; keep existing choices"
     bl_options = {"REGISTER", "UNDO"}
 
     def execute(self, context):
@@ -243,18 +252,18 @@ class PBK_OT_parts_fill(Operator):
                 parts[name] = create_part(p, name).uid
             assign_lows(find_part(p, parts[name]), [ob])
             count += 1
-        self.report({"INFO"}, "{} low assigned, {} without part".format(
+        self.report({"INFO"}, "{} low assigned, {} without material".format(
             count, len(free_lows(scene, p))))
         return {"FINISHED"}
 
 
 class PBK_OT_part_add(Operator):
     bl_idname = "pbk.part_add"
-    bl_label = "New part"
-    bl_description = "Create a part and assign the selected meshes"
+    bl_label = "New material"
+    bl_description = "Create a material and assign the selected meshes"
     bl_options = {"REGISTER", "UNDO"}
 
-    name: StringProperty(name="Name", default="Part")
+    name: StringProperty(name="Name", default="Material")
 
     def invoke(self, context, event):
         return context.window_manager.invoke_props_dialog(self)
@@ -262,7 +271,7 @@ class PBK_OT_part_add(Operator):
     def execute(self, context):
         p = context.scene.pbk
         lows = selected_lows(context, p)
-        assign_lows(create_part(p, self.name.strip() or "Part"), lows)
+        assign_lows(create_part(p, self.name.strip() or "Material"), lows)
         return {"FINISHED"}
 
 
@@ -273,7 +282,7 @@ class PartOperator:
     def execute(self, context):
         part = find_part(context.scene.pbk, self.uid)
         if part is None:
-            self.report({"ERROR"}, "That part no longer exists")
+            self.report({"ERROR"}, "That material no longer exists")
             return {"CANCELLED"}
         return self.run(context, part)
 
@@ -282,7 +291,7 @@ class PartOperator:
         lows = part_lows(context.scene, part.uid)
         shown = [ob for ob in lows if ob.visible_get()]
         if not shown:
-            self.report({"ERROR"}, "No visible low in this part")
+            self.report({"ERROR"}, "No visible low with this material")
             return []
         select_objects(context, shown)
         if len(shown) < len(lows):
@@ -292,8 +301,8 @@ class PartOperator:
 
 class PBK_OT_part_assign(PartOperator, Operator):
     bl_idname = "pbk.part_assign"
-    bl_label = "Assign to part"
-    bl_description = "Put the selected meshes in this part"
+    bl_label = "Assign to material"
+    bl_description = "Give this material to the selected meshes"
     bl_options = {"REGISTER", "UNDO"}
 
     def run(self, context, part):
@@ -308,8 +317,8 @@ class PBK_OT_part_assign(PartOperator, Operator):
 
 class PBK_OT_part_select(PartOperator, Operator):
     bl_idname = "pbk.part_select"
-    bl_label = "Select part"
-    bl_description = "Select every visible low of this part"
+    bl_label = "Select material"
+    bl_description = "Select every visible low with this material"
     bl_options = {"REGISTER", "UNDO"}
 
     def run(self, context, part):
@@ -318,8 +327,8 @@ class PBK_OT_part_select(PartOperator, Operator):
 
 class PBK_OT_part_unwrap(PartOperator, Operator):
     bl_idname = "pbk.part_unwrap"
-    bl_label = "Edit part UVs"
-    bl_description = "Open the whole part in Edit Mode, faces selected"
+    bl_label = "Edit material UVs"
+    bl_description = "Open these lows in Edit Mode, faces selected"
     bl_options = {"REGISTER", "UNDO"}
 
     def run(self, context, part):
@@ -336,8 +345,8 @@ class PBK_OT_part_unwrap(PartOperator, Operator):
 
 class PBK_OT_part_remove(PartOperator, Operator):
     bl_idname = "pbk.part_remove"
-    bl_label = "Remove part"
-    bl_description = "Delete this part and give back the old materials"
+    bl_label = "Remove material"
+    bl_description = "Delete this material and give back the old ones"
     bl_options = {"REGISTER", "UNDO"}
 
     def run(self, context, part):
@@ -355,7 +364,7 @@ class PBK_OT_part_remove(PartOperator, Operator):
 class PBK_OT_part_clear(Operator):
     bl_idname = "pbk.part_clear"
     bl_label = "Remove selection"
-    bl_description = "Take the selected meshes out of their part"
+    bl_description = "Give the selected meshes their old material back"
     bl_options = {"REGISTER", "UNDO"}
 
     def execute(self, context):
@@ -366,8 +375,8 @@ class PBK_OT_part_clear(Operator):
 
 class PBK_OT_parts_free(Operator):
     bl_idname = "pbk.parts_free"
-    bl_label = "Select lows without part"
-    bl_description = "Select the low polys that still need a part"
+    bl_label = "Select lows without material"
+    bl_description = "Select the low polys that still need a material"
     bl_options = {"REGISTER", "UNDO"}
 
     def execute(self, context):
@@ -379,7 +388,7 @@ class PBK_OT_parts_free(Operator):
 
 class PBK_MT_parts(Menu):
     bl_idname = "PBK_MT_parts"
-    bl_label = "Assign to Part"
+    bl_label = "Assign to Material"
 
     def draw(self, context):
         layout = self.layout
@@ -389,7 +398,7 @@ class PBK_MT_parts(Menu):
             icon = layout.icon(part.material) if part.material else 0
             layout.operator("pbk.part_assign", text=part.name, icon_value=icon).uid = part.uid
         layout.separator()
-        layout.operator("pbk.part_add", text="New part...", icon="ADD")
+        layout.operator("pbk.part_add", text="New material...", icon="ADD")
         layout.operator("pbk.part_clear", icon="REMOVE")
 
 

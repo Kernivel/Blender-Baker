@@ -9,7 +9,7 @@ import colorsys
 
 import bpy
 
-from .constants import TMP_PREFIX
+from .constants import OFFSET_KEY, TMP_PREFIX
 
 
 # --- colour helpers --------------------------------------------------------
@@ -129,7 +129,17 @@ def mat_position(bmin, bsize):
     div.operation = "DIVIDE"
     div.location = (0, 0)
     div.inputs[1].default_value = bsize
-    nt.links.new(geo.outputs["Position"], sub.inputs[0])
+    # Undo the move made by the stage
+    offset = nt.nodes.new("ShaderNodeAttribute")
+    offset.attribute_type = "OBJECT"
+    offset.attribute_name = OFFSET_KEY
+    offset.location = (-600, -200)
+    back = nt.nodes.new("ShaderNodeVectorMath")
+    back.operation = "SUBTRACT"
+    back.location = (-300, 0)
+    nt.links.new(geo.outputs["Position"], back.inputs[0])
+    nt.links.new(offset.outputs["Vector"], back.inputs[1])
+    nt.links.new(back.outputs["Vector"], sub.inputs[0])
     nt.links.new(sub.outputs["Vector"], div.inputs[0])
     nt.links.new(div.outputs["Vector"], emi.inputs["Color"])
     return mat

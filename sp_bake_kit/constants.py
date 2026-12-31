@@ -23,6 +23,9 @@ LENGTH_UNITS = [
 UNIT_ITEMS = [(key, label, desc) for key, label, desc, _ in LENGTH_UNITS]
 UNIT_SCALE = {key: scale for key, _, _, scale in LENGTH_UNITS}
 
+RESOLUTION_ITEMS = [("512", "512", ""), ("1024", "1K", ""), ("2048", "2K", ""),
+                    ("4096", "4K", ""), ("8192", "8K", "")]
+
 TMP_PREFIX = "PBK_TMP_"
 PREVIEW_MAT = "PBK_PREVIEW"
 BEVEL_MAT_PREFIX = "PBK_BEVEL_"
@@ -42,6 +45,7 @@ SUGGEST_KEY = "pbk_bake_suggest"
 SUGGEST_SHARE_KEY = "pbk_bake_suggest_share"
 BAKE_KEYS = (BAKE_GROUP_KEY, BAKE_ROLE_KEY, SUGGEST_KEY, SUGGEST_SHARE_KEY)
 
+OFFSET_KEY = "pbk_offset"
 PART_KEY = "pbk_part"
 PART_MAT_KEY = "pbk_part_material"
 
@@ -50,7 +54,7 @@ PLASTICITY_ID_KEY = "plasticity_id"
 PLASTICITY_FILE_KEY = "plasticity_filename"
 RETOP_SOURCE_KEY = "retop_source_key"
 
-VERSION = (1, 7, 0)
+VERSION = (1, 8, 0)
 
 
 def to_metres(size, unit):
