@@ -1,3 +1,5 @@
+<img src="docs/assets/logo.svg" alt="Logo de Blender Baker" width="128">
+
 # SP Bake Kit
 
 Extension Blender qui bake les 7 mesh maps de Substance Painter d'un high poly
@@ -313,6 +315,7 @@ blender_substance_bake/
 │   ├── shading.py               matériaux temporaires du high poly
 │   ├── objects.py               groupes Plasticity, slots matériaux
 │   ├── images.py                pixels, post-traitement, fichiers
+│   ├── icons.py                 logo du panneau
 │   ├── plasticity.py            soudure des patchs, detection des aretes vives
 │   ├── groups.py                groupes de bake, correspondance high / low
 │   ├── bevel.py                 groupes de bevel, visualisation live
@@ -322,6 +325,7 @@ blender_substance_bake/
 │   └── ui.py                    propriétés et panneau à onglets
 ├── .github/workflows/           création des releases
 ├── tests/                       tests headless
+├── docs/assets/                 logo en SVG et PNG
 ├── build.py                     regénère le zip
 └── sp_bake_kit-1.6.0.zip
 ```

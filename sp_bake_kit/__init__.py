@@ -17,6 +17,7 @@ from .bevel import (
     PBK_UL_bevel_groups,
 )
 from .groups import CLASSES as GROUP_CLASSES, PBK_BakeGroup
+from .icons import free_icons, load_icons
 from .plasticity import PBK_OT_plasticity_convert
 from .preview import PBK_OT_preview, PBK_OT_preview_off
 from .ui import PBK_Props, PBK_PT_panel
@@ -45,6 +46,7 @@ classes = (
 
 
 def register():
+    load_icons()
     for cls in classes:
         bpy.utils.register_class(cls)
     bpy.types.Scene.pbk = bpy.props.PointerProperty(type=PBK_Props)
@@ -54,3 +56,4 @@ def unregister():
     del bpy.types.Scene.pbk
     for cls in reversed(classes):
         bpy.utils.unregister_class(cls)
+    free_icons()

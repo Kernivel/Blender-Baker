@@ -45,6 +45,7 @@ from .groups import (
     group_objects,
     pending_highs,
 )
+from .icons import logo_icon
 from .images import map_path
 from .objects import resolve_targets
 from .preview import preview_prefix, refresh_preview
@@ -554,6 +555,9 @@ class PBK_PT_panel(Panel):
     bl_space_type = "VIEW_3D"
     bl_region_type = "UI"
     bl_category = "SP Bake"
+
+    def draw_header(self, context):
+        self.layout.label(text="", icon_value=logo_icon())
 
     def draw(self, context):
         layout = self.layout
