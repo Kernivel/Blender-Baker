@@ -1,12 +1,9 @@
 """Bevel groups and chamfer preview on the high poly.
 
-The chamfer exists nowhere in the geometry: Cycles' Bevel node rounds the
-shading normal at render time. So it can be looked at before baking, by giving
-the high poly a material that uses that node.
+Cycles' Bevel node rounds the shading normal at render time and bakes it to the low poly.
 
-Careful: the Bevel node is **only evaluated by Cycles**. In EEVEE it returns
-the raw normal and the preview would show nothing, so enabling it switches the
-view to Rendered + Cycles.
+Careful: the Bevel node is **only evaluated by Cycles** as Ray Tracing is needed to create them.
+Previewing the Bevel switch the view to Rendered + Cycles.
 """
 
 import json
@@ -257,7 +254,7 @@ class PBK_OT_bevel_preview(Operator):
     bl_idname = "pbk.bevel_preview"
     bl_label = "Show chamfers"
     bl_description = ("Show the raytraced chamfer on the high poly. Switches the view "
-                      "to Rendered/Cycles: the Bevel node does not exist in EEVEE")
+                      "to Rendered/Cycles")
     bl_options = {"REGISTER", "UNDO"}
 
     def execute(self, context):
