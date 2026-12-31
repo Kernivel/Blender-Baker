@@ -329,6 +329,17 @@ blender_substance_bake/
 Après modification des sources : `python build.py` reconstruit le zip en lisant
 le numéro de version dans le manifeste.
 
+## Déployer dans Blender
+
+`python scripts/deploy.py` copie l'extension dans la version de Blender la plus
+récente. Redémarre Blender pour charger le nouveau code.
+
+Au premier déploiement, active **SP Bake Kit** dans *Edit → Preferences →
+Add-ons*.
+
+- `--list` affiche les dossiers trouvés.
+- `--dest "<dossier>"` choisit un autre dossier d'extensions.
+
 ## Publier une release
 
 1. Change la version dans `blender_manifest.toml` et `constants.py`.
