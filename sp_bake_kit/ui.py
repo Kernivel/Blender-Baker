@@ -86,25 +86,34 @@ def _draw_hdri(layout, p):
     row.prop(p, "studio_intensity", text="Power")
 
 
+_tabs = []
+
+
+def _tab_items(self, context):
+    # Blender needs the list kept alive
+    _tabs[:] = [
+        ("BEVEL", "Bevel", "Raytraced chamfer on the high poly and its groups",
+         "MOD_BEVEL", 0),
+        ("GROUPS", "Groups", "Which high polys go with which low polys",
+         "OUTLINER_OB_GROUP_INSTANCE", 4),
+        ("BAKE", "Bake", "Low poly, maps to produce and projection",
+         logo_icon(), 1),
+        ("VIEW", "Preview", "Look at the baked maps and light the scene",
+         "SHADING_RENDERED", 2),
+        ("OUTPUT", "Output", "Folder, naming and produced files",
+         "OUTLINER_COLLECTION", 3),
+    ]
+    return _tabs
+
+
 # --- Properties ------------------------------------------------------------
 
 class PBK_Props(PropertyGroup):
     # --- tabs and sections (layout only) ---
     ui_tab: EnumProperty(
         name="Tab",
-        items=[
-            ("BEVEL", "Bevel", "Raytraced chamfer on the high poly and its groups",
-             "MOD_BEVEL", 0),
-            ("GROUPS", "Groups", "Which high polys go with which low polys",
-             "OUTLINER_OB_GROUP_INSTANCE", 4),
-            ("BAKE", "Bake", "Low poly, maps to produce and projection",
-             "RENDER_STILL", 1),
-            ("VIEW", "Preview", "Look at the baked maps and light the scene",
-             "SHADING_RENDERED", 2),
-            ("OUTPUT", "Output", "Folder, naming and produced files",
-             "OUTLINER_COLLECTION", 3),
-        ],
-        default="BEVEL")
+        items=_tab_items,
+        default=0)
 
     show_bevel_source: BoolProperty(name="High poly", default=True)
     show_plasticity: BoolProperty(name="Plasticity source", default=True)
@@ -603,4 +612,4 @@ class PBK_PT_panel(Panel):
         layout.separator()
         row = layout.row()
         row.scale_y = 1.5
-        row.operator("pbk.bake", icon="RENDER_STILL")
+        row.operator("pbk.bake", icon_value=logo_icon())
